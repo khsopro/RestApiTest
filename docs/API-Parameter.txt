@@ -221,6 +221,11 @@
   X-Total-Count   Gesamtzahl der Zeilen vor dem Blaettern, siehe Tabellen.
                   Bei auswahl und ohne Parameter nicht gesetzt.
   Content-Type    application/json; charset=UTF-8
+  Access-Control-Expose-Headers
+                  "X-Total-Count, ETag" - damit JavaScript diese Header auch
+                  lesen darf, wenn das Frontend auf einer anderen Adresse
+                  laeuft (CORS). Ohne diese Freigabe liefert
+                  response.headers.get("X-Total-Count") null.
 
   Fehler:
     unbekannter Endpoint    {"error":"Unknown endpoint"}

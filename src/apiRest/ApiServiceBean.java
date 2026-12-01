@@ -45,6 +45,12 @@ public class ApiServiceBean {
         	// If-None-Match zurueck).
         	response.setHeader("Cache-Control", "no-cache, private");
 
+        	// Laeuft das Frontend auf einer anderen Adresse (CORS), darf
+        	// JavaScript nur wenige Standard-Header lesen. X-Total-Count und
+        	// ETag muessen ausdruecklich freigegeben werden, sonst liefert
+        	// response.headers.get() null.
+        	response.setHeader("Access-Control-Expose-Headers", "X-Total-Count, ETag");
+
         	response.setStatus(HttpServletResponse.SC_OK);
         	writer = response.getWriter();
 
