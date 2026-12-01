@@ -69,21 +69,18 @@ public class ApiServiceBean {
             // Objekt der Bereiche, gefiltert, sortiert und geblaettert wird
             // je Bereich; mit "bereich" und bei "obj" als Array.
             // "auswahl=feld" liefert stattdessen die vorkommenden Werte des
-            // Feldes, "feld=x&wert=y" nur die Zeilen mit diesem Wert.
+            // Feldes. "filter=feld:wert1|wert2" (mehrfach moeglich) bzw.
+            // "feld=x&wert=y" liefern nur die passenden Zeilen.
             String bereich = trimToNull(params.get("bereich"));
             String sort = trimToNull(params.get("sort"));
             String auswahl = trimToNull(params.get("auswahl"));
-            String feld = trimToNull(params.get("feld"));
-            String wert = trimToNull(params.get("wert"));
 
-            // Filter nur mit bekanntem Feld und Wert, sonst ignorieren (wie
-            // unbekannte Sortierfelder)
-            if(feld == null || wert == null || !getFieldNames(config).contains(feld)) {
-                feld = null;
-                wert = null;
-            }
+            @SuppressWarnings("unchecked")
+            Map<String, String[]> paramValues = fc.getExternalContext().getRequestParameterValuesMap();
+            List<FieldFilter> filters = parseFilters(paramValues.get("filter"),
+                params.get("feld"), params.get("wert"), getFieldNames(config));
 
-            boolean paged = bereich != null || sort != null || auswahl != null || feld != null
+            boolean paged = bereich != null || sort != null || auswahl != null || !filters.isEmpty()
                 || params.containsKey("start") || params.containsKey("limit");
 
             int start = Math.max(0, parseInt(params.get("start"), 0));
@@ -117,7 +114,7 @@ public class ApiServiceBean {
                 // der 304 weiterhin vor jedem Parsen greift.
                 String etag = (paged && baseETag != null)
                     ? generateETag(baseETag + "|" + bereich + "|" + start + "|" + limit + "|" + sort
-                        + "|" + auswahl + "|" + feld + "|" + wert)
+                        + "|" + auswahl + "|" + filterKey(filters))
                     : baseETag;
 
                 if(etag != null) {
@@ -143,21 +140,21 @@ public class ApiServiceBean {
                     // mit (fuer abhaengige Auswahllisten). Bei "arr" ohne
                     // "bereich" je Bereich, sonst als ein Array.
                     if(bereich == null && "arr".equals(config.get("art"))) {
-                        writer.write(distinctGroups(data.groups, feld, wert, auswahl, config));
+                        writer.write(distinctGroups(data.groups, filters, auswahl, config));
                     } else {
-                        writer.write(distinctValues(filterRows(data.select(bereich), feld, wert), auswahl, config).toString());
+                        writer.write(distinctValues(filterRows(data.select(bereich), filters), auswahl, config).toString());
                     }
                     return;
                 }
 
                 if(bereich == null && "arr".equals(config.get("art"))) {
                     // X-Total-Count = alle (gefilterten) Zeilen ueber alle Bereiche
-                    response.setHeader("X-Total-Count", String.valueOf(filterRows(data.all, feld, wert).length()));
-                    writer.write(pageGroups(data.groups, feld, wert, sort, config, start, limit));
+                    response.setHeader("X-Total-Count", String.valueOf(filterRows(data.all, filters).length()));
+                    writer.write(pageGroups(data.groups, filters, sort, config, start, limit));
                     return;
                 }
 
-                List<Object> sorted = sortRows(filterRows(data.select(bereich), feld, wert), sort, config);
+                List<Object> sorted = sortRows(filterRows(data.select(bereich), filters), sort, config);
 
                 response.setHeader("X-Total-Count", String.valueOf(sorted.size()));
                 writer.write(pageOf(sorted, start, limit).toString());
@@ -407,7 +404,7 @@ public class ApiServiceBean {
      * JSONObject wuerde die Reihenfolge verlieren). Bereiche, deren Seite
      * leer ist, bleiben mit [] enthalten.
      */
-    private String pageGroups(Map<String, JSONArray> groups, String feld, String wert, String sort,
+    private String pageGroups(Map<String, JSONArray> groups, List<FieldFilter> filters, String sort,
             Map<String, Object> config, int start, int limit) throws Exception {
 
         StringBuilder out = new StringBuilder("{");
@@ -416,7 +413,7 @@ public class ApiServiceBean {
             if(out.length() > 1) {
                 out.append(',');
             }
-            List<Object> sorted = sortRows(filterRows(e.getValue(), feld, wert), sort, config);
+            List<Object> sorted = sortRows(filterRows(e.getValue(), filters), sort, config);
             out.append(JSONObject.quote(e.getKey())).append(':')
                .append(pageOf(sorted, start, limit).toString());
         }
@@ -506,23 +503,116 @@ public class ApiServiceBean {
     }
 
     /**
-     * Nur Zeilen, deren Feld "feld" den Wert "wert" hat (ohne Gross-/
-     * Kleinschreibung). Bei mehrwertigen Feldern reicht ein passender Wert.
-     * Ohne Filter wird rows unveraendert zurueckgegeben.
+     * Ein Filter: Feld und erlaubte Werte. Eine Zeile passt, wenn ihr Feld
+     * einen der Werte hat (ODER).
      */
-    private JSONArray filterRows(JSONArray rows, String feld, String wert) {
-        if(feld == null) {
+    private static final class FieldFilter {
+        final String field;
+        final List<String> values;
+
+        FieldFilter(String field, List<String> values) {
+            this.field = field;
+            this.values = values;
+        }
+    }
+
+    /**
+     * Liest "filter=feld:wert1|wert2" (beliebig oft) und das einfache
+     * "feld=x&wert=y". Feldname bis zum ersten ":", Werte durch "|" getrennt
+     * (bei "wert" wird nicht getrennt). Filter mit unbekanntem Feld oder
+     * ohne Wert werden ignoriert, wie unbekannte Sortierfelder.
+     */
+    private List<FieldFilter> parseFilters(String[] filterParams, String feld, String wert,
+            Set<String> fieldNames) {
+
+        List<FieldFilter> filters = new ArrayList<FieldFilter>();
+
+        if(filterParams != null) {
+            for(String param : filterParams) {
+                if(param == null) {
+                    continue;
+                }
+                int sep = param.indexOf(':');
+                if(sep <= 0) {
+                    continue;
+                }
+                String field = param.substring(0, sep).trim();
+                List<String> values = new ArrayList<String>();
+                for(String v : param.substring(sep + 1).split("\\|")) {
+                    String value = trimToNull(v);
+                    if(value != null) {
+                        values.add(value);
+                    }
+                }
+                if(fieldNames.contains(field) && !values.isEmpty()) {
+                    filters.add(new FieldFilter(field, values));
+                }
+            }
+        }
+
+        feld = trimToNull(feld);
+        wert = trimToNull(wert);
+        if(feld != null && wert != null && fieldNames.contains(feld)) {
+            filters.add(new FieldFilter(feld, Collections.singletonList(wert)));
+        }
+
+        return filters;
+    }
+
+    /**
+     * Filter als Text fuer den ETag, unabhaengig von der Reihenfolge in der
+     * URL und von Gross-/Kleinschreibung der Werte.
+     */
+    private String filterKey(List<FieldFilter> filters) {
+        List<String> parts = new ArrayList<String>();
+        for(FieldFilter f : filters) {
+            List<String> values = new ArrayList<String>();
+            for(String v : f.values) {
+                values.add(v.toLowerCase());
+            }
+            Collections.sort(values);
+            parts.add(f.field + "=" + values);
+        }
+        Collections.sort(parts);
+        return parts.toString();
+    }
+
+    /**
+     * Nur Zeilen, die alle Filter erfuellen (UND); innerhalb eines Filters
+     * reicht einer der Werte (ODER). Vergleich ohne Gross-/Kleinschreibung,
+     * bei mehrwertigen Feldern reicht ein passender Einzelwert. Ohne Filter
+     * wird rows unveraendert zurueckgegeben.
+     */
+    private JSONArray filterRows(JSONArray rows, List<FieldFilter> filters) {
+        if(filters.isEmpty()) {
             return rows;
         }
 
         JSONArray out = new JSONArray();
         for(int i = 0; i < rows.length(); i++) {
             Object row = rows.opt(i);
-            if(row instanceof JSONObject && matches(((JSONObject) row).opt(feld), wert)) {
+            if(row instanceof JSONObject && matchesAll((JSONObject) row, filters)) {
                 out.put(row);
             }
         }
         return out;
+    }
+
+    private static boolean matchesAll(JSONObject row, List<FieldFilter> filters) {
+        for(FieldFilter f : filters) {
+            Object value = row.opt(f.field);
+            boolean any = false;
+            for(String wert : f.values) {
+                if(matches(value, wert)) {
+                    any = true;
+                    break;
+                }
+            }
+            if(!any) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean matches(Object value, String wert) {
@@ -582,7 +672,7 @@ public class ApiServiceBean {
      * distinctValues() je Bereich, als Objekt {"Kap1":[...],"Kap2":[...]} in
      * View-Reihenfolge. Bereiche ohne Werte bleiben mit [] enthalten.
      */
-    private String distinctGroups(Map<String, JSONArray> groups, String feld, String wert,
+    private String distinctGroups(Map<String, JSONArray> groups, List<FieldFilter> filters,
             String auswahl, Map<String, Object> config) {
 
         StringBuilder out = new StringBuilder("{");
@@ -592,7 +682,7 @@ public class ApiServiceBean {
                 out.append(',');
             }
             out.append(JSONObject.quote(e.getKey())).append(':')
-               .append(distinctValues(filterRows(e.getValue(), feld, wert), auswahl, config).toString());
+               .append(distinctValues(filterRows(e.getValue(), filters), auswahl, config).toString());
         }
 
         return out.append('}').toString();

@@ -1,6 +1,6 @@
 ================================================================================
  REST-API (XPages, ApiServiceBean) - URL-Parameter und Kombinationen
- Stand: Commit 8079ce2
+ Stand: Mehrfach-Filter (filter=feld:wert1|wert2)
 ================================================================================
 
 
@@ -49,15 +49,30 @@
       - Datumsfelder als "unixdate" ausgeben, "date" wird als Text sortiert.
       Ohne sort: View-Reihenfolge.
 
-  feld=<feld>&wert=<wert>        (Filter, nur zusammen wirksam)
-      Nur Zeilen, deren Feld diesen Wert hat.
+  filter=<feld>:<wert>[|<wert>...]      (beliebig oft)
+      Nur Zeilen, die zu den Filtern passen.
+      - Mehrere Werte durch "|": einer davon reicht (ODER).
+          filter=kategorie:News|Info
+      - Mehrere filter-Parameter: alle muessen passen (UND), auch fuer
+        dasselbe Feld.
+          filter=kategorie:News|Info&filter=typ:Artikel
+          filter=tags:x&filter=tags:y      (Zeile hat tag x UND tag y)
+      - Feldname bis zum ERSTEN ":", ein ":" im Wert ist also moeglich:
+          filter=zeit:10:30
+      - Ein Wert, der selbst "|" enthaelt, kann nicht gefiltert werden.
       - Vergleich ohne Gross-/Kleinschreibung und ohne Leerzeichen am Rand.
       - Mehrwertige Felder: ein passender Einzelwert reicht.
-      - Zahlen wie im JSON: wert=2 passt auf 2 bzw. 2.0.
-      - feld muss ein json-Name aus "fields" sein. Unbekanntes feld oder
-        fehlender wert: Filter wird komplett ignoriert.
+      - Zahlen wie im JSON: 2 passt auf 2 bzw. 2.0.
+      - feld muss ein json-Name aus "fields" sein. Ein filter mit
+        unbekanntem Feld, ohne ":" oder ohne Wert wird ignoriert, die
+        anderen gelten weiter.
       - Ohne bereich bei "arr": je Bereich gefiltert, alle Bereiche bleiben
         enthalten (leere als []).
+
+  feld=<feld>&wert=<wert>        (einfacher Filter, nur zusammen wirksam)
+      Wie ein einzelnes filter=<feld>:<wert>, aber der Wert wird NICHT an
+      "|" getrennt. Bleibt aus Kompatibilitaet erhalten und kann mit
+      filter=... kombiniert werden (zaehlt als weiterer UND-Filter).
 
   auswahl=<feld>
       Statt der Zeilen: alle vorkommenden Werte des Feldes, fuer eine
@@ -66,7 +81,7 @@
         sortiert wie bei sort.
       - Mehrwertige Felder liefern jeden Einzelwert.
       - Unbekanntes Feld ergibt [] (bzw. [] je Bereich).
-      - Ein gesetzter Filter (feld/wert) wirkt mit: abhaengige
+      - Gesetzte Filter (filter, feld/wert) wirken mit: abhaengige
         Auswahllisten.
       - sort, start und limit werden bei auswahl ignoriert.
       - Ohne bereich bei "arr": je Bereich {"Kap1":[...],...}.
@@ -76,21 +91,22 @@
 --------------------------------------------------------------------------------
 
   Sobald mindestens einer dieser Parameter vorhanden ist:
-      bereich, sort, auswahl, start, limit, gueltiger Filter (feld + wert)
+      bereich, sort, auswahl, start, limit, mindestens ein gueltiger Filter
+      (filter=... oder feld + wert)
 
   Ohne diese Parameter wird das komplette JSON 1:1 aus dem Cache-Dokument
   ausgeliefert (wie vor dem Umbau).
 
   Hinweis: start und limit zaehlen schon, wenn sie nur vorhanden sind,
-  auch leer (?start=). Ein ungueltiger Filter (z.B. nur feld ohne wert)
-  zaehlt NICHT.
+  auch leer (?start=). Ungueltige Filter (z.B. nur feld ohne wert,
+  unbekanntes Feld) zaehlen NICHT.
 
 
 4. VERARBEITUNGSREIHENFOLGE
 --------------------------------------------------------------------------------
 
-  Zeilen:          bereich  ->  filter (feld/wert)  ->  sort  ->  start/limit
-  Auswahlliste:    bereich  ->  filter (feld/wert)  ->  Werte sammeln/sortieren
+  Zeilen:          bereich  ->  Filter  ->  sort  ->  start/limit
+  Auswahlliste:    bereich  ->  Filter  ->  Werte sammeln/sortieren
 
   Bei "arr" ohne bereich laeuft das fuer jeden Bereich einzeln.
 
@@ -99,7 +115,7 @@
 --------------------------------------------------------------------------------
 
   Abkuerzungen:
-      B = bereich       F = feld + wert (gueltig)      S = sort
+      B = bereich       F = Filter (filter=... und/oder feld+wert)  S = sort
       P = start und/oder limit                         A = auswahl
       "+F/S/P" = beliebige Kombination davon, auch keins
 
@@ -167,8 +183,17 @@
   .../api.xsp/links?feld=kategorie&wert=News&bereich=Kap1&sort=titel
       [..nur News aus Kap1, nach Titel..]
 
+  .../api.xsp/links?filter=kategorie:News|Info
+      {"Kap1":[..News oder Info..],"Kap2":[..News oder Info..]}
+
+  .../api.xsp/links?filter=kategorie:News|Info&filter=typ:Artikel&bereich=Kap1
+      [..Kap1, Kategorie News oder Info UND Typ Artikel..]
+
   .../api.xsp/links?auswahl=kategorie
       {"Kap1":["Info","News"],"Kap2":["Aerger","News"]}
+
+  .../api.xsp/links?auswahl=typ&filter=kategorie:News|Info
+      je Bereich die Typen der Zeilen mit Kategorie News oder Info
 
   .../api.xsp/links?auswahl=kategorie&bereich=Kap1
       ["Info","News"]
@@ -187,7 +212,8 @@
 --------------------------------------------------------------------------------
 
   ETag            Immer gesetzt. Jede Parameter-Kombination hat ihren eigenen
-                  ETag (abgeleitet vom ETag des Cache-Dokuments).
+                  ETag (abgeleitet vom ETag des Cache-Dokuments). Bei
+                  Filtern zaehlt der Inhalt, nicht die Reihenfolge in der URL.
   If-None-Match   Passt der ETag, kommt 304 Not Modified ohne Inhalt.
                   Ein zweiter Aufruf derselben URL ohne Datenaenderung
                   liefert also 304.
