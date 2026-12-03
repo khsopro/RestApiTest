@@ -1,6 +1,6 @@
 ================================================================================
  REST-API (XPages, ApiServiceBean) - URL-Parameter und Kombinationen
- Stand: Mehrfach-Filter (filter=feld:wert1|wert2)
+ Stand: "anzahl" je Bereich neben den Bereichen
 ================================================================================
 
 
@@ -25,7 +25,8 @@
       - Unbekannter Bereich ergibt [].
       - Wirkt bei art "arr" und "both", bei "obj" wird er ignoriert.
       - Ohne bereich liefern "arr"-Endpoints immer die Bereichs-Arrays
-        {"Kap1":[...],"Kap2":[...]}, mit bereich nur das Array [...].
+        {"Kap1":[...],"Kap2":[...],"anzahl":[...]}, mit bereich nur das
+        Array [...]. Zu "anzahl" siehe Abschnitt 3.
 
   start=<zahl>
       Erste Zeile, ab 0. Standard 0. Negative Werte zaehlen als 0.
@@ -95,7 +96,21 @@
       (filter=... oder feld + wert)
 
   Ohne diese Parameter wird das komplette JSON 1:1 aus dem Cache-Dokument
-  ausgeliefert (wie vor dem Umbau).
+  ausgeliefert (wie vor dem Umbau), ohne "anzahl".
+
+  "anzahl" bei der Bereichs-Ausgabe ("arr" ohne bereich, nicht bei auswahl):
+  Auf gleicher Ebene wie die Bereiche steht zusaetzlich
+
+      "anzahl": [{"bereich":"Kap1","anzahl":42},
+                 {"bereich":"Kap2","anzahl":15}]
+
+  in View-Reihenfolge, je Bereich die Zeilen nach dem Filter, VOR
+  start/limit. Damit sieht das Frontend, ob es weitere Seiten gibt.
+  Beim Durchlaufen der Bereiche den Schluessel "anzahl" ueberspringen.
+  (Ein Bereich, der selbst "anzahl" heisst, wuerde damit kollidieren.)
+
+  Array-Ausgaben (mit bereich, "obj", "both") bleiben reine Arrays, die
+  Anzahl steht dort nur im Header X-Total-Count.
 
   Hinweis: start und limit zaehlen schon, wenn sie nur vorhanden sind,
   auch leer (?start=). Ungueltige Filter (z.B. nur feld ohne wert,
@@ -126,9 +141,10 @@
   ---+----------------------+--------------------------------------------+------------------------
    1 | (keine)              | komplettes Objekt, unveraendert            | -
    2 | F und/oder S und/oder P, ohne B
-     |                      | Objekt {"Kap1":[...],...}, je Bereich      | Summe aller Zeilen
-     |                      | gefiltert, sortiert, geblaettert; alle     | (nach Filter) ueber
-     |                      | Bereiche enthalten, leere als []           | alle Bereiche
+     |                      | Objekt {"Kap1":[...],...,"anzahl":[...]},  | Summe aller Zeilen
+     |                      | je Bereich gefiltert, sortiert,            | (nach Filter) ueber
+     |                      | geblaettert; alle Bereiche enthalten,      | alle Bereiche
+     |                      | leere als []; "anzahl" je Bereich          |
    3 | B  (+F/S/P)          | Array [...] nur dieses Bereichs,           | Zeilen des Bereichs
      |                      | gefiltert, sortiert, geblaettert           | (nach Filter)
    4 | A  (+F), ohne B      | Objekt {"Kap1":[werte],...} je Bereich     | -
@@ -163,10 +179,11 @@
       komplettes JSON wie bisher
 
   .../api.xsp/links?sort=titel
-      {"Kap1":[..sortiert..],"Kap2":[..sortiert..]}
+      {"Kap1":[..sortiert..],"Kap2":[..sortiert..],
+       "anzahl":[{"bereich":"Kap1","anzahl":42},{"bereich":"Kap2","anzahl":15}]}
 
   .../api.xsp/links?start=0&limit=5
-      je Bereich die ersten 5 Zeilen
+      je Bereich die ersten 5 Zeilen, "anzahl" je Bereich vor dem Blaettern
 
   .../api.xsp/links?start=5&limit=5&sort=-datum
       je Bereich die Zeilen 6-10, neueste zuerst
