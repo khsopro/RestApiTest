@@ -1,6 +1,6 @@
 ================================================================================
  REST-API (XPages, ApiServiceBean) - URL-Parameter und Kombinationen
- Stand: Mehrfach-Filter (filter=feld:wert1|wert2)
+ Stand: anzahl=1 (Gesamtzahl im JSON)
 ================================================================================
 
 
@@ -74,6 +74,20 @@
       "|" getrennt. Bleibt aus Kompatibilitaet erhalten und kann mit
       filter=... kombiniert werden (zaehlt als weiterer UND-Filter).
 
+  anzahl=1
+      Gesamtzahl zusaetzlich IM JSON, fuer Aufrufer, die den Header
+      X-Total-Count nicht lesen koennen (z.B. weil ein vorgeschalteter
+      Server die CORS-Freigabe Access-Control-Expose-Headers ueberschreibt).
+      - Gesetzt bei jedem Wert ausser leer, 0, false, nein.
+      - Array-Ausgabe:      {"anzahl": 3, "daten": [...]}
+      - Bereichs-Ausgabe (arr ohne bereich):
+          {"anzahl": 5,
+           "anzahlJeBereich": {"Kap1": 3, "Kap2": 2},
+           "daten": {"Kap1": [...], "Kap2": [...]}}
+      - anzahl/anzahlJeBereich zaehlen nach dem Filter, vor start/limit.
+      - Bei auswahl ohne Wirkung.
+      - X-Total-Count wird weiterhin zusaetzlich gesetzt.
+
   auswahl=<feld>
       Statt der Zeilen: alle vorkommenden Werte des Feldes, fuer eine
       Auswahlliste.
@@ -91,8 +105,8 @@
 --------------------------------------------------------------------------------
 
   Sobald mindestens einer dieser Parameter vorhanden ist:
-      bereich, sort, auswahl, start, limit, mindestens ein gueltiger Filter
-      (filter=... oder feld + wert)
+      bereich, sort, auswahl, start, limit, anzahl, mindestens ein gueltiger
+      Filter (filter=... oder feld + wert)
 
   Ohne diese Parameter wird das komplette JSON 1:1 aus dem Cache-Dokument
   ausgeliefert (wie vor dem Umbau).
@@ -204,6 +218,13 @@
   .../api.xsp/links?bereich=Kap1&limit=0
       [] - nur die Gesamtzahl von Kap1 steht in X-Total-Count
 
+  .../api.xsp/links?bereich=Kap1&limit=10&anzahl=1
+      {"anzahl":42,"daten":[..erste 10 Zeilen von Kap1..]}
+
+  .../api.xsp/links?limit=5&anzahl=1
+      {"anzahl":57,"anzahlJeBereich":{"Kap1":42,"Kap2":15},
+       "daten":{"Kap1":[..5..],"Kap2":[..5..]}}
+
   .../api.xsp/news?sort=-datum&limit=5         (art "obj")
       die 5 neuesten Eintraege als Array
 
@@ -223,6 +244,8 @@
   Cache-Control   "no-cache, private" (Browser fragt jedes Mal nach).
   X-Total-Count   Gesamtzahl der Zeilen vor dem Blaettern, siehe Tabellen.
                   Bei auswahl und ohne Parameter nicht gesetzt.
+                  Kann JavaScript ihn nicht lesen (Access-Control-Expose-
+                  Headers vom Server ueberschrieben), anzahl=1 verwenden.
   Content-Type    application/json; charset=UTF-8
   Access-Control-Expose-Headers
                   "X-Total-Count, ETag" - damit JavaScript diese Header auch

@@ -81,12 +81,18 @@ public class ApiServiceBean {
             String sort = trimToNull(params.get("sort"));
             String auswahl = trimToNull(params.get("auswahl"));
 
+            // "anzahl=1": Gesamtzahl zusaetzlich im JSON statt nur im Header
+            // X-Total-Count - fuer Aufrufer, die den Header nicht lesen
+            // koennen (z.B. wenn ein vorgeschalteter Server die CORS-Freigabe
+            // Access-Control-Expose-Headers ueberschreibt).
+            boolean mitAnzahl = isFlagSet(params.get("anzahl"));
+
             @SuppressWarnings("unchecked")
             Map<String, String[]> paramValues = fc.getExternalContext().getRequestParameterValuesMap();
             List<FieldFilter> filters = parseFilters(paramValues.get("filter"),
                 params.get("feld"), params.get("wert"), getFieldNames(config));
 
-            boolean paged = bereich != null || sort != null || auswahl != null || !filters.isEmpty()
+            boolean paged = bereich != null || sort != null || auswahl != null || !filters.isEmpty() || mitAnzahl
                 || params.containsKey("start") || params.containsKey("limit");
 
             int start = Math.max(0, parseInt(params.get("start"), 0));
@@ -123,7 +129,8 @@ public class ApiServiceBean {
                 if(baseETag != null) {
                     etag = paged
                         ? generateETag(baseETag + "|" + RESPONSE_VERSION + "|" + bereich + "|" + start
-                            + "|" + limit + "|" + sort + "|" + auswahl + "|" + filterKey(filters))
+                            + "|" + limit + "|" + sort + "|" + auswahl + "|" + filterKey(filters)
+                            + "|" + mitAnzahl)
                         : generateETag(baseETag + "|" + RESPONSE_VERSION);
                 }
 
@@ -159,15 +166,25 @@ public class ApiServiceBean {
 
                 if(bereich == null && "arr".equals(config.get("art"))) {
                     // X-Total-Count = alle (gefilterten) Zeilen ueber alle Bereiche
-                    response.setHeader("X-Total-Count", String.valueOf(filterRows(data.all, filters).length()));
-                    writer.write(pageGroups(data.groups, filters, sort, config, start, limit));
+                    int total = filterRows(data.all, filters).length();
+                    response.setHeader("X-Total-Count", String.valueOf(total));
+
+                    String daten = pageGroups(data.groups, filters, sort, config, start, limit);
+                    writer.write(mitAnzahl
+                        ? "{\"anzahl\":" + total + ",\"anzahlJeBereich\":" + groupCounts(data.groups, filters)
+                            + ",\"daten\":" + daten + "}"
+                        : daten);
                     return;
                 }
 
                 List<Object> sorted = sortRows(filterRows(data.select(bereich), filters), sort, config);
 
                 response.setHeader("X-Total-Count", String.valueOf(sorted.size()));
-                writer.write(pageOf(sorted, start, limit).toString());
+
+                String daten = pageOf(sorted, start, limit).toString();
+                writer.write(mitAnzahl
+                    ? "{\"anzahl\":" + sorted.size() + ",\"daten\":" + daten + "}"
+                    : daten);
 
             } finally {
                 if(cacheDoc != null) {
@@ -436,6 +453,24 @@ public class ApiServiceBean {
             List<Object> sorted = sortRows(filterRows(e.getValue(), filters), sort, config);
             out.append(JSONObject.quote(e.getKey())).append(':')
                .append(pageOf(sorted, start, limit).toString());
+        }
+
+        return out.append('}').toString();
+    }
+
+    /**
+     * Anzahl der (gefilterten) Zeilen je Bereich, als Objekt
+     * {"Kap1":3,"Kap2":0} in View-Reihenfolge.
+     */
+    private String groupCounts(Map<String, JSONArray> groups, List<FieldFilter> filters) {
+        StringBuilder out = new StringBuilder("{");
+
+        for(Map.Entry<String, JSONArray> e : groups.entrySet()) {
+            if(out.length() > 1) {
+                out.append(',');
+            }
+            out.append(JSONObject.quote(e.getKey())).append(':')
+               .append(filterRows(e.getValue(), filters).length());
         }
 
         return out.append('}').toString();
@@ -815,6 +850,14 @@ public class ApiServiceBean {
         } catch(Exception e) {
             return def;
         }
+    }
+
+    /**
+     * Schalter-Parameter: gesetzt, ausser leer, "0", "false" oder "nein".
+     */
+    private boolean isFlagSet(String val) {
+        String v = trimToNull(val);
+        return v != null && !"0".equals(v) && !"false".equalsIgnoreCase(v) && !"nein".equalsIgnoreCase(v);
     }
 
     private String trimToNull(String val) {
