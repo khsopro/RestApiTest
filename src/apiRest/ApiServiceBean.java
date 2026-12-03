@@ -117,11 +117,15 @@ public class ApiServiceBean {
 
                 // Jede Seite/Sortierung bekommt einen eigenen ETag, abgeleitet
                 // vom ETag des Gesamt-JSON - ohne die Daten anzufassen, damit
-                // der 304 weiterhin vor jedem Parsen greift.
-                String etag = (paged && baseETag != null)
-                    ? generateETag(baseETag + "|" + bereich + "|" + start + "|" + limit + "|" + sort
-                        + "|" + auswahl + "|" + filterKey(filters))
-                    : baseETag;
+                // der 304 weiterhin vor jedem Parsen greift. RESPONSE_VERSION
+                // gehoert immer dazu, siehe dort.
+                String etag = null;
+                if(baseETag != null) {
+                    etag = paged
+                        ? generateETag(baseETag + "|" + RESPONSE_VERSION + "|" + bereich + "|" + start
+                            + "|" + limit + "|" + sort + "|" + auswahl + "|" + filterKey(filters))
+                        : generateETag(baseETag + "|" + RESPONSE_VERSION);
+                }
 
                 if(etag != null) {
                     response.setHeader("ETag", etag);
@@ -203,6 +207,16 @@ public class ApiServiceBean {
     // -------- CACHE DOCUMENT (ApiCacheAgent) --------
 
     private static final String DEFAULT_CACHE_VIEW = "vwApiCache";
+
+    /**
+     * Teil jedes ETags. Hochzaehlen, wenn sich Format oder Header der
+     * Antwort aendern, ohne dass sich die Daten aendern: Sonst antwortet die
+     * API den Browsern mit 304, und die nehmen weiter ihre alte, gespeicherte
+     * Antwort samt alten Headern. Mit neuer Version passt kein alter ETag
+     * mehr, jeder Browser laedt einmal neu.
+     * 2 = Access-Control-Expose-Headers eingefuehrt.
+     */
+    private static final String RESPONSE_VERSION = "2";
 
     /**
      * Sucht das vom ApiCacheAgent vorgebaute Cache-Dokument fuer den

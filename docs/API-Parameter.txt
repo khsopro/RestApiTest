@@ -214,6 +214,9 @@
   ETag            Immer gesetzt. Jede Parameter-Kombination hat ihren eigenen
                   ETag (abgeleitet vom ETag des Cache-Dokuments). Bei
                   Filtern zaehlt der Inhalt, nicht die Reihenfolge in der URL.
+                  Enthaelt RESPONSE_VERSION aus der Bean: wird hochgezaehlt,
+                  wenn sich Format/Header der Antwort aendern, damit Browser
+                  einmal neu laden statt alte Antworten weiterzuverwenden.
   If-None-Match   Passt der ETag, kommt 304 Not Modified ohne Inhalt.
                   Ein zweiter Aufruf derselben URL ohne Datenaenderung
                   liefert also 304.
