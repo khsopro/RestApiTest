@@ -71,10 +71,9 @@ public class ApiServiceBean {
 
             // Paging/Sortierung/Filter nur, wenn einer der Parameter gesetzt
             // ist. Ohne Parameter wird das JSON unveraendert wie bisher
-            // geliefert. Mit Parametern immer als {"anzahl":..,"daten":..};
-            // "daten" ist bei "arr" ohne "bereich" das Objekt der Bereiche
-            // (gefiltert, sortiert und geblaettert je Bereich, dazu
-            // "anzahlJeBereich"), mit "bereich" und bei "obj" ein Array.
+            // geliefert. Mit Parametern: bei "arr" ohne "bereich" weiter als
+            // Objekt der Bereiche, gefiltert, sortiert und geblaettert wird
+            // je Bereich; mit "bereich" und bei "obj" als Array.
             // "auswahl=feld" liefert stattdessen die vorkommenden Werte des
             // Feldes. "filter=feld:wert1|wert2" (mehrfach moeglich) bzw.
             // "feld=x&wert=y" liefern nur die passenden Zeilen.
@@ -160,25 +159,15 @@ public class ApiServiceBean {
 
                 if(bereich == null && "arr".equals(config.get("art"))) {
                     // X-Total-Count = alle (gefilterten) Zeilen ueber alle Bereiche
-                    int total = filterRows(data.all, filters).length();
-                    response.setHeader("X-Total-Count", String.valueOf(total));
-
-                    // Gesamtzahl immer auch im JSON: X-Total-Count kann
-                    // JavaScript nicht lesen, wenn der Server die CORS-Freigabe
-                    // Access-Control-Expose-Headers ueberschreibt.
-                    writer.write("{\"anzahl\":" + total
-                        + ",\"anzahlJeBereich\":" + groupCounts(data.groups, filters)
-                        + ",\"daten\":" + pageGroups(data.groups, filters, sort, config, start, limit) + "}");
+                    response.setHeader("X-Total-Count", String.valueOf(filterRows(data.all, filters).length()));
+                    writer.write(pageGroups(data.groups, filters, sort, config, start, limit));
                     return;
                 }
 
                 List<Object> sorted = sortRows(filterRows(data.select(bereich), filters), sort, config);
 
                 response.setHeader("X-Total-Count", String.valueOf(sorted.size()));
-
-                // Gesamtzahl immer auch im JSON, siehe oben
-                writer.write("{\"anzahl\":" + sorted.size()
-                    + ",\"daten\":" + pageOf(sorted, start, limit).toString() + "}");
+                writer.write(pageOf(sorted, start, limit).toString());
 
             } finally {
                 if(cacheDoc != null) {
@@ -226,9 +215,10 @@ public class ApiServiceBean {
      * Antwort samt alten Headern. Mit neuer Version passt kein alter ETag
      * mehr, jeder Browser laedt einmal neu.
      * 2 = Access-Control-Expose-Headers eingefuehrt.
-     * 3 = Antworten mit Parametern immer als {"anzahl":..,"daten":..}.
+     * 4 = Antworten wieder ohne {"anzahl":..,"daten":..} (3 war kurz
+     *     ausgeliefert und wird damit verworfen).
      */
-    private static final String RESPONSE_VERSION = "3";
+    private static final String RESPONSE_VERSION = "4";
 
     /**
      * Sucht das vom ApiCacheAgent vorgebaute Cache-Dokument fuer den
@@ -448,24 +438,6 @@ public class ApiServiceBean {
             List<Object> sorted = sortRows(filterRows(e.getValue(), filters), sort, config);
             out.append(JSONObject.quote(e.getKey())).append(':')
                .append(pageOf(sorted, start, limit).toString());
-        }
-
-        return out.append('}').toString();
-    }
-
-    /**
-     * Anzahl der (gefilterten) Zeilen je Bereich, als Objekt
-     * {"Kap1":3,"Kap2":0} in View-Reihenfolge.
-     */
-    private String groupCounts(Map<String, JSONArray> groups, List<FieldFilter> filters) {
-        StringBuilder out = new StringBuilder("{");
-
-        for(Map.Entry<String, JSONArray> e : groups.entrySet()) {
-            if(out.length() > 1) {
-                out.append(',');
-            }
-            out.append(JSONObject.quote(e.getKey())).append(':')
-               .append(filterRows(e.getValue(), filters).length());
         }
 
         return out.append('}').toString();
