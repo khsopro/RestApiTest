@@ -1,6 +1,6 @@
 ================================================================================
  REST-API (XPages, ApiServiceBean) - URL-Parameter und Kombinationen
- Stand: "anzahl" je Bereich neben den Bereichen
+ Stand: {"anzahl":n} als letztes Element jedes Zeilen-Arrays
 ================================================================================
 
 
@@ -22,11 +22,11 @@
   bereich=<name>
       Nur die Zeilen dieses Bereichs (Wert der titlecol-Spalte, z.B. Kap1).
       - Gross-/Kleinschreibung muss exakt passen.
-      - Unbekannter Bereich ergibt [].
+      - Unbekannter Bereich ergibt [{"anzahl":0}].
       - Wirkt bei art "arr" und "both", bei "obj" wird er ignoriert.
       - Ohne bereich liefern "arr"-Endpoints immer die Bereichs-Arrays
-        {"Kap1":[...],"Kap2":[...],"anzahl":[...]}, mit bereich nur das
-        Array [...]. Zu "anzahl" siehe Abschnitt 3.
+        {"Kap1":[...],"Kap2":[...]}, mit bereich nur das Array [...].
+        Jedes Zeilen-Array endet mit {"anzahl":n}, siehe Abschnitt 3.
 
   start=<zahl>
       Erste Zeile, ab 0. Standard 0. Negative Werte zaehlen als 0.
@@ -35,7 +35,7 @@
   limit=<zahl>
       Hoechstzahl der Zeilen. Standard: "limit.default" aus der Config,
       sonst 5000. Gedeckelt auf "limit.max", sonst 20000.
-      limit=0 liefert leere Seiten, die Gesamtzahl steht in X-Total-Count.
+      limit=0 liefert nur das anzahl-Element: [{"anzahl":42}].
       Ohne bereich bei "arr": je Bereich.
 
   sort=<feld>[,<feld>...]
@@ -98,19 +98,21 @@
   Ohne diese Parameter wird das komplette JSON 1:1 aus dem Cache-Dokument
   ausgeliefert (wie vor dem Umbau), ohne "anzahl".
 
-  "anzahl" bei der Bereichs-Ausgabe ("arr" ohne bereich, nicht bei auswahl):
-  Auf gleicher Ebene wie die Bereiche steht zusaetzlich
+  "anzahl": Mit Parametern endet JEDES Zeilen-Array mit einem Element
+  {"anzahl":n} - die Bereichs-Arrays ebenso wie die Array-Ausgabe mit
+  bereich bzw. bei "obj"/"both":
 
-      "anzahl": [{"bereich":"Kap1","anzahl":42},
-                 {"bereich":"Kap2","anzahl":15}]
+      {"Kap1":[{..},{..},{"anzahl":42}],
+       "Kap2":[{..},{"anzahl":15}]}
 
-  in View-Reihenfolge, je Bereich die Zeilen nach dem Filter, VOR
-  start/limit. Damit sieht das Frontend, ob es weitere Seiten gibt.
-  Beim Durchlaufen der Bereiche den Schluessel "anzahl" ueberspringen.
-  (Ein Bereich, der selbst "anzahl" heisst, wuerde damit kollidieren.)
+      ?bereich=Kap1&limit=2   ->   [{..},{..},{"anzahl":42}]
 
-  Array-Ausgaben (mit bereich, "obj", "both") bleiben reine Arrays, die
-  Anzahl steht dort nur im Header X-Total-Count.
+  n = Zeilen nach dem Filter, VOR start/limit (wie X-Total-Count). Damit
+  sieht das Frontend, ob es weitere Seiten gibt, auch ohne den Header.
+  Wichtig: Beim Durchlaufen der Zeilen das letzte Element auslassen, z.B.
+      const anzahl = arr[arr.length - 1].anzahl;
+      const zeilen = arr.slice(0, -1);
+  Nicht bei auswahl (Wertelisten) und nicht ohne Parameter.
 
   Hinweis: start und limit zaehlen schon, wenn sie nur vorhanden sind,
   auch leer (?start=). Ungueltige Filter (z.B. nur feld ohne wert,
@@ -141,12 +143,12 @@
   ---+----------------------+--------------------------------------------+------------------------
    1 | (keine)              | komplettes Objekt, unveraendert            | -
    2 | F und/oder S und/oder P, ohne B
-     |                      | Objekt {"Kap1":[...],...,"anzahl":[...]},  | Summe aller Zeilen
-     |                      | je Bereich gefiltert, sortiert,            | (nach Filter) ueber
-     |                      | geblaettert; alle Bereiche enthalten,      | alle Bereiche
-     |                      | leere als []; "anzahl" je Bereich          |
-   3 | B  (+F/S/P)          | Array [...] nur dieses Bereichs,           | Zeilen des Bereichs
-     |                      | gefiltert, sortiert, geblaettert           | (nach Filter)
+     |                      | Objekt {"Kap1":[...],...}, je Bereich      | Summe aller Zeilen
+     |                      | gefiltert, sortiert, geblaettert; alle     | (nach Filter) ueber
+     |                      | Bereiche enthalten; jedes Array endet mit  | alle Bereiche
+     |                      | {"anzahl":n}                               |
+   3 | B  (+F/S/P)          | Array [...,{"anzahl":n}] nur dieses        | Zeilen des Bereichs
+     |                      | Bereichs, gefiltert, sortiert, geblaettert | (nach Filter)
    4 | A  (+F), ohne B      | Objekt {"Kap1":[werte],...} je Bereich     | -
    5 | A + B  (+F)          | Array [werte] nur dieses Bereichs          | -
 
@@ -156,7 +158,8 @@
   ---+----------------------+--------------------------------------------+------------------------
    1 | (keine)              | komplettes Array, unveraendert             | -
    2 | F und/oder S und/oder P
-     |                      | Array, gefiltert, sortiert, geblaettert    | Zeilen (nach Filter)
+     |                      | Array [...,{"anzahl":n}], gefiltert,       | Zeilen (nach Filter)
+     |                      | sortiert, geblaettert                      |
    3 | B  (+F/S/P)          | wie Nr. 2, bereich wird ignoriert          | Zeilen (nach Filter)
    4 | A  (+F)  (+B)        | Array [werte], bereich wird ignoriert      | -
 
@@ -165,9 +168,10 @@
   Nr | Parameter            | Ergebnis                                   | X-Total-Count
   ---+----------------------+--------------------------------------------+------------------------
    1 | (keine)              | komplettes Objekt {"obj":..,"arr":..}      | -
-   2 | F/S/P, ohne B        | Array aus der "obj"-Liste, gefiltert,      | Zeilen (nach Filter)
-     |                      | sortiert, geblaettert                      |
-   3 | B  (+F/S/P)          | Array nur dieses Bereichs aus "arr"        | Zeilen des Bereichs
+   2 | F/S/P, ohne B        | Array [...,{"anzahl":n}] aus der "obj"-    | Zeilen (nach Filter)
+     |                      | Liste, gefiltert, sortiert, geblaettert    |
+   3 | B  (+F/S/P)          | Array [...,{"anzahl":n}] nur dieses        | Zeilen des Bereichs
+     |                      | Bereichs aus "arr"                         |
    4 | A  (+F), ohne B      | Array [werte] aus der "obj"-Liste          | -
    5 | A + B  (+F)          | Array [werte] nur dieses Bereichs          | -
 
@@ -179,17 +183,16 @@
       komplettes JSON wie bisher
 
   .../api.xsp/links?sort=titel
-      {"Kap1":[..sortiert..],"Kap2":[..sortiert..],
-       "anzahl":[{"bereich":"Kap1","anzahl":42},{"bereich":"Kap2","anzahl":15}]}
+      {"Kap1":[..sortiert..,{"anzahl":42}],"Kap2":[..sortiert..,{"anzahl":15}]}
 
   .../api.xsp/links?start=0&limit=5
-      je Bereich die ersten 5 Zeilen, "anzahl" je Bereich vor dem Blaettern
+      je Bereich die ersten 5 Zeilen, danach {"anzahl":n} je Bereich
 
   .../api.xsp/links?start=5&limit=5&sort=-datum
       je Bereich die Zeilen 6-10, neueste zuerst
 
   .../api.xsp/links?bereich=Kap1
-      [..alle Zeilen von Kap1..]
+      [..alle Zeilen von Kap1..,{"anzahl":42}]
 
   .../api.xsp/links?bereich=Kap1&sort=titel&start=0&limit=10
       erste 10 Zeilen von Kap1, nach Titel
@@ -219,7 +222,7 @@
       je Bereich nur die Kategorien der Zeilen mit tag "x"
 
   .../api.xsp/links?bereich=Kap1&limit=0
-      [] - nur die Gesamtzahl von Kap1 steht in X-Total-Count
+      [{"anzahl":42}] - nur die Anzahl von Kap1
 
   .../api.xsp/news?sort=-datum&limit=5         (art "obj")
       die 5 neuesten Eintraege als Array

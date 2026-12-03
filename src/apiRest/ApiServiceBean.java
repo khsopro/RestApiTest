@@ -73,8 +73,8 @@ public class ApiServiceBean {
             // ist. Ohne Parameter wird das JSON unveraendert wie bisher
             // geliefert. Mit Parametern: bei "arr" ohne "bereich" weiter als
             // Objekt der Bereiche, gefiltert, sortiert und geblaettert wird
-            // je Bereich, dazu "anzahl" je Bereich; mit "bereich" und bei
-            // "obj" als Array (Anzahl dann nur im Header X-Total-Count).
+            // je Bereich; mit "bereich" und bei "obj" als Array. Jedes
+            // Zeilen-Array endet mit {"anzahl":n} (Zeilen vor start/limit).
             // "auswahl=feld" liefert stattdessen die vorkommenden Werte des
             // Feldes. "filter=feld:wert1|wert2" (mehrfach moeglich) bzw.
             // "feld=x&wert=y" liefern nur die passenden Zeilen.
@@ -219,8 +219,9 @@ public class ApiServiceBean {
      * 4 = Antworten wieder ohne {"anzahl":..,"daten":..} (3 war kurz
      *     ausgeliefert und wird damit verworfen).
      * 5 = Bereichs-Ausgabe mit "anzahl" neben den Bereichen.
+     * 6 = stattdessen {"anzahl":n} als letztes Element jedes Zeilen-Arrays.
      */
-    private static final String RESPONSE_VERSION = "5";
+    private static final String RESPONSE_VERSION = "6";
 
     /**
      * Sucht das vom ApiCacheAgent vorgebaute Cache-Dokument fuer den
@@ -426,42 +427,34 @@ public class ApiServiceBean {
      * Filtert, sortiert und blaettert jeden Bereich fuer sich und schreibt sie als
      * Objekt {"Kap1":[...],"Kap2":[...]} in View-Reihenfolge (ein
      * JSONObject wuerde die Reihenfolge verlieren). Bereiche, deren Seite
-     * leer ist, bleiben mit [] enthalten.
-     *
-     * Dazu auf gleicher Ebene "anzahl": je Bereich die Zeilen nach dem
-     * Filter, vor start/limit, als [{"bereich":"Kap1","anzahl":42},...].
-     * Damit sieht das Frontend, ob es weitere Seiten gibt, auch wenn es den
-     * Header X-Total-Count nicht lesen darf (CORS-Freigabe vom Server
-     * ueberschrieben).
+     * leer ist, bleiben enthalten (nur mit dem anzahl-Element, siehe pageOf).
      */
     private String pageGroups(Map<String, JSONArray> groups, List<FieldFilter> filters, String sort,
             Map<String, Object> config, int start, int limit) throws Exception {
 
         StringBuilder out = new StringBuilder("{");
-        StringBuilder counts = new StringBuilder("[");
 
         for(Map.Entry<String, JSONArray> e : groups.entrySet()) {
             if(out.length() > 1) {
                 out.append(',');
-                counts.append(',');
             }
-            String key = JSONObject.quote(e.getKey());
             List<Object> sorted = sortRows(filterRows(e.getValue(), filters), sort, config);
-
-            out.append(key).append(':').append(pageOf(sorted, start, limit).toString());
-            counts.append("{\"bereich\":").append(key)
-                  .append(",\"anzahl\":").append(sorted.size()).append('}');
+            out.append(JSONObject.quote(e.getKey())).append(':')
+               .append(pageOf(sorted, start, limit).toString());
         }
-
-        if(out.length() > 1) {
-            out.append(',');
-        }
-        out.append("\"anzahl\":").append(counts).append(']');
 
         return out.append('}').toString();
     }
 
-    private JSONArray pageOf(List<Object> rows, int start, int limit) {
+    /**
+     * Die Seite start/limit aus rows, dazu als letztes Element
+     * {"anzahl":n} mit der Zahl aller Zeilen vor start/limit. Damit sieht das
+     * Frontend, ob es weitere Seiten gibt, auch wenn es den Header
+     * X-Total-Count nicht lesen darf (CORS-Freigabe vom Server
+     * ueberschrieben). Wer die Zeilen durchlaeuft, muss das letzte Element
+     * auslassen.
+     */
+    private JSONArray pageOf(List<Object> rows, int start, int limit) throws Exception {
         int total = rows.size();
         int from = Math.min(start, total);
         int to = (int) Math.min((long) from + limit, total);
@@ -470,6 +463,11 @@ public class ApiServiceBean {
         for(int i = from; i < to; i++) {
             page.put(rows.get(i));
         }
+
+        JSONObject count = new JSONObject();
+        count.put("anzahl", total);
+        page.put(count);
+
         return page;
     }
 
