@@ -71,9 +71,10 @@ public class ApiServiceBean {
 
             // Paging/Sortierung/Filter nur, wenn einer der Parameter gesetzt
             // ist. Ohne Parameter wird das JSON unveraendert wie bisher
-            // geliefert. Mit Parametern: bei "arr" ohne "bereich" weiter als
-            // Objekt der Bereiche, gefiltert, sortiert und geblaettert wird
-            // je Bereich; mit "bereich" und bei "obj" als Array.
+            // geliefert. Mit Parametern immer als {"anzahl":..,"daten":..};
+            // "daten" ist bei "arr" ohne "bereich" das Objekt der Bereiche
+            // (gefiltert, sortiert und geblaettert je Bereich, dazu
+            // "anzahlJeBereich"), mit "bereich" und bei "obj" ein Array.
             // "auswahl=feld" liefert stattdessen die vorkommenden Werte des
             // Feldes. "filter=feld:wert1|wert2" (mehrfach moeglich) bzw.
             // "feld=x&wert=y" liefern nur die passenden Zeilen.
@@ -81,18 +82,12 @@ public class ApiServiceBean {
             String sort = trimToNull(params.get("sort"));
             String auswahl = trimToNull(params.get("auswahl"));
 
-            // "anzahl=1": Gesamtzahl zusaetzlich im JSON statt nur im Header
-            // X-Total-Count - fuer Aufrufer, die den Header nicht lesen
-            // koennen (z.B. wenn ein vorgeschalteter Server die CORS-Freigabe
-            // Access-Control-Expose-Headers ueberschreibt).
-            boolean mitAnzahl = isFlagSet(params.get("anzahl"));
-
             @SuppressWarnings("unchecked")
             Map<String, String[]> paramValues = fc.getExternalContext().getRequestParameterValuesMap();
             List<FieldFilter> filters = parseFilters(paramValues.get("filter"),
                 params.get("feld"), params.get("wert"), getFieldNames(config));
 
-            boolean paged = bereich != null || sort != null || auswahl != null || !filters.isEmpty() || mitAnzahl
+            boolean paged = bereich != null || sort != null || auswahl != null || !filters.isEmpty()
                 || params.containsKey("start") || params.containsKey("limit");
 
             int start = Math.max(0, parseInt(params.get("start"), 0));
@@ -129,8 +124,7 @@ public class ApiServiceBean {
                 if(baseETag != null) {
                     etag = paged
                         ? generateETag(baseETag + "|" + RESPONSE_VERSION + "|" + bereich + "|" + start
-                            + "|" + limit + "|" + sort + "|" + auswahl + "|" + filterKey(filters)
-                            + "|" + mitAnzahl)
+                            + "|" + limit + "|" + sort + "|" + auswahl + "|" + filterKey(filters))
                         : generateETag(baseETag + "|" + RESPONSE_VERSION);
                 }
 
@@ -169,11 +163,12 @@ public class ApiServiceBean {
                     int total = filterRows(data.all, filters).length();
                     response.setHeader("X-Total-Count", String.valueOf(total));
 
-                    String daten = pageGroups(data.groups, filters, sort, config, start, limit);
-                    writer.write(mitAnzahl
-                        ? "{\"anzahl\":" + total + ",\"anzahlJeBereich\":" + groupCounts(data.groups, filters)
-                            + ",\"daten\":" + daten + "}"
-                        : daten);
+                    // Gesamtzahl immer auch im JSON: X-Total-Count kann
+                    // JavaScript nicht lesen, wenn der Server die CORS-Freigabe
+                    // Access-Control-Expose-Headers ueberschreibt.
+                    writer.write("{\"anzahl\":" + total
+                        + ",\"anzahlJeBereich\":" + groupCounts(data.groups, filters)
+                        + ",\"daten\":" + pageGroups(data.groups, filters, sort, config, start, limit) + "}");
                     return;
                 }
 
@@ -181,10 +176,9 @@ public class ApiServiceBean {
 
                 response.setHeader("X-Total-Count", String.valueOf(sorted.size()));
 
-                String daten = pageOf(sorted, start, limit).toString();
-                writer.write(mitAnzahl
-                    ? "{\"anzahl\":" + sorted.size() + ",\"daten\":" + daten + "}"
-                    : daten);
+                // Gesamtzahl immer auch im JSON, siehe oben
+                writer.write("{\"anzahl\":" + sorted.size()
+                    + ",\"daten\":" + pageOf(sorted, start, limit).toString() + "}");
 
             } finally {
                 if(cacheDoc != null) {
@@ -232,8 +226,9 @@ public class ApiServiceBean {
      * Antwort samt alten Headern. Mit neuer Version passt kein alter ETag
      * mehr, jeder Browser laedt einmal neu.
      * 2 = Access-Control-Expose-Headers eingefuehrt.
+     * 3 = Antworten mit Parametern immer als {"anzahl":..,"daten":..}.
      */
-    private static final String RESPONSE_VERSION = "2";
+    private static final String RESPONSE_VERSION = "3";
 
     /**
      * Sucht das vom ApiCacheAgent vorgebaute Cache-Dokument fuer den
@@ -850,14 +845,6 @@ public class ApiServiceBean {
         } catch(Exception e) {
             return def;
         }
-    }
-
-    /**
-     * Schalter-Parameter: gesetzt, ausser leer, "0", "false" oder "nein".
-     */
-    private boolean isFlagSet(String val) {
-        String v = trimToNull(val);
-        return v != null && !"0".equals(v) && !"false".equalsIgnoreCase(v) && !"nein".equalsIgnoreCase(v);
     }
 
     private String trimToNull(String val) {

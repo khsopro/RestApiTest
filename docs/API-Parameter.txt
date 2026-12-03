@@ -1,6 +1,6 @@
 ================================================================================
  REST-API (XPages, ApiServiceBean) - URL-Parameter und Kombinationen
- Stand: anzahl=1 (Gesamtzahl im JSON)
+ Stand: Antworten mit Parametern immer mit Anzahl ({"anzahl","daten"})
 ================================================================================
 
 
@@ -24,8 +24,9 @@
       - Gross-/Kleinschreibung muss exakt passen.
       - Unbekannter Bereich ergibt [].
       - Wirkt bei art "arr" und "both", bei "obj" wird er ignoriert.
-      - Ohne bereich liefern "arr"-Endpoints immer die Bereichs-Arrays
-        {"Kap1":[...],"Kap2":[...]}, mit bereich nur das Array [...].
+      - Ohne bereich liefern "arr"-Endpoints unter "daten" immer die
+        Bereichs-Arrays {"Kap1":[...],"Kap2":[...]}, mit bereich nur das
+        Array [...] (siehe Abschnitt 3, Antwortformat).
 
   start=<zahl>
       Erste Zeile, ab 0. Standard 0. Negative Werte zaehlen als 0.
@@ -34,7 +35,7 @@
   limit=<zahl>
       Hoechstzahl der Zeilen. Standard: "limit.default" aus der Config,
       sonst 5000. Gedeckelt auf "limit.max", sonst 20000.
-      limit=0 liefert leere Seiten, die Gesamtzahl steht in X-Total-Count.
+      limit=0 liefert leere Seiten, nur die Anzahl ("anzahl").
       Ohne bereich bei "arr": je Bereich.
 
   sort=<feld>[,<feld>...]
@@ -74,20 +75,6 @@
       "|" getrennt. Bleibt aus Kompatibilitaet erhalten und kann mit
       filter=... kombiniert werden (zaehlt als weiterer UND-Filter).
 
-  anzahl=1
-      Gesamtzahl zusaetzlich IM JSON, fuer Aufrufer, die den Header
-      X-Total-Count nicht lesen koennen (z.B. weil ein vorgeschalteter
-      Server die CORS-Freigabe Access-Control-Expose-Headers ueberschreibt).
-      - Gesetzt bei jedem Wert ausser leer, 0, false, nein.
-      - Array-Ausgabe:      {"anzahl": 3, "daten": [...]}
-      - Bereichs-Ausgabe (arr ohne bereich):
-          {"anzahl": 5,
-           "anzahlJeBereich": {"Kap1": 3, "Kap2": 2},
-           "daten": {"Kap1": [...], "Kap2": [...]}}
-      - anzahl/anzahlJeBereich zaehlen nach dem Filter, vor start/limit.
-      - Bei auswahl ohne Wirkung.
-      - X-Total-Count wird weiterhin zusaetzlich gesetzt.
-
   auswahl=<feld>
       Statt der Zeilen: alle vorkommenden Werte des Feldes, fuer eine
       Auswahlliste.
@@ -99,17 +86,33 @@
         Auswahllisten.
       - sort, start und limit werden bei auswahl ignoriert.
       - Ohne bereich bei "arr": je Bereich {"Kap1":[...],...}.
+      - Die Werte kommen direkt, ohne "anzahl"/"daten".
 
 
-3. WANN WIRD UEBERHAUPT GEFILTERT/SORTIERT/GEBLAETTERT?
+3. WANN WIRD UEBERHAUPT GEFILTERT/SORTIERT/GEBLAETTERT? UND ANTWORTFORMAT
 --------------------------------------------------------------------------------
 
   Sobald mindestens einer dieser Parameter vorhanden ist:
-      bereich, sort, auswahl, start, limit, anzahl, mindestens ein gueltiger
+      bereich, sort, auswahl, start, limit, mindestens ein gueltiger
       Filter (filter=... oder feld + wert)
 
   Ohne diese Parameter wird das komplette JSON 1:1 aus dem Cache-Dokument
-  ausgeliefert (wie vor dem Umbau).
+  ausgeliefert (wie vor dem Umbau), OHNE "anzahl"/"daten".
+
+  Mit Parametern kommen die Zeilen IMMER mit Anzahl:
+
+    Array-Ausgabe (mit bereich, sowie bei "obj" und "both"):
+        {"anzahl": 42, "daten": [...]}
+
+    Bereichs-Ausgabe ("arr" ohne bereich):
+        {"anzahl": 57,
+         "anzahlJeBereich": {"Kap1": 42, "Kap2": 15},
+         "daten": {"Kap1": [...], "Kap2": [...]}}
+
+    anzahl / anzahlJeBereich = Zeilen nach dem Filter, VOR start/limit.
+    Damit sieht das Frontend, ob es weitere Seiten gibt.
+
+  Ausnahme auswahl: die Werte kommen direkt als [...] bzw. {"Kap1":[...]}.
 
   Hinweis: start und limit zaehlen schon, wenn sie nur vorhanden sind,
   auch leer (?start=). Ungueltige Filter (z.B. nur feld ohne wert,
@@ -134,40 +137,44 @@
       "+F/S/P" = beliebige Kombination davon, auch keins
 
 
+  "anzahl" = Zeilen nach Filter, vor start/limit (wie X-Total-Count).
+
   5.1  art = "arr"  (Bereiche, Standardausgabe {"Kap1":[...],"Kap2":[...]})
   ------------------------------------------------------------------------
-  Nr | Parameter            | Ergebnis                                   | X-Total-Count
-  ---+----------------------+--------------------------------------------+------------------------
-   1 | (keine)              | komplettes Objekt, unveraendert            | -
+  Nr | Parameter            | Ergebnis
+  ---+----------------------+-----------------------------------------------------
+   1 | (keine)              | komplettes Objekt, unveraendert
    2 | F und/oder S und/oder P, ohne B
-     |                      | Objekt {"Kap1":[...],...}, je Bereich      | Summe aller Zeilen
-     |                      | gefiltert, sortiert, geblaettert; alle     | (nach Filter) ueber
-     |                      | Bereiche enthalten, leere als []           | alle Bereiche
-   3 | B  (+F/S/P)          | Array [...] nur dieses Bereichs,           | Zeilen des Bereichs
-     |                      | gefiltert, sortiert, geblaettert           | (nach Filter)
-   4 | A  (+F), ohne B      | Objekt {"Kap1":[werte],...} je Bereich     | -
-   5 | A + B  (+F)          | Array [werte] nur dieses Bereichs          | -
+     |                      | {"anzahl":n, "anzahlJeBereich":{"Kap1":n,...},
+     |                      |  "daten":{"Kap1":[...],...}}
+     |                      | je Bereich gefiltert, sortiert, geblaettert; alle
+     |                      | Bereiche enthalten, leere als []
+   3 | B  (+F/S/P)          | {"anzahl":n, "daten":[...]} nur dieses Bereichs,
+     |                      | gefiltert, sortiert, geblaettert
+   4 | A  (+F), ohne B      | {"Kap1":[werte],...} je Bereich
+   5 | A + B  (+F)          | [werte] nur dieses Bereichs
 
   5.2  art = "obj"  (flache Liste [...])
   ------------------------------------------------------------------------
-  Nr | Parameter            | Ergebnis                                   | X-Total-Count
-  ---+----------------------+--------------------------------------------+------------------------
-   1 | (keine)              | komplettes Array, unveraendert             | -
+  Nr | Parameter            | Ergebnis
+  ---+----------------------+-----------------------------------------------------
+   1 | (keine)              | komplettes Array, unveraendert
    2 | F und/oder S und/oder P
-     |                      | Array, gefiltert, sortiert, geblaettert    | Zeilen (nach Filter)
-   3 | B  (+F/S/P)          | wie Nr. 2, bereich wird ignoriert          | Zeilen (nach Filter)
-   4 | A  (+F)  (+B)        | Array [werte], bereich wird ignoriert      | -
+     |                      | {"anzahl":n, "daten":[...]}, gefiltert, sortiert,
+     |                      | geblaettert
+   3 | B  (+F/S/P)          | wie Nr. 2, bereich wird ignoriert
+   4 | A  (+F)  (+B)        | [werte], bereich wird ignoriert
 
   5.3  art = "both"  ({"obj":[...],"arr":{...}})
   ------------------------------------------------------------------------
-  Nr | Parameter            | Ergebnis                                   | X-Total-Count
-  ---+----------------------+--------------------------------------------+------------------------
-   1 | (keine)              | komplettes Objekt {"obj":..,"arr":..}      | -
-   2 | F/S/P, ohne B        | Array aus der "obj"-Liste, gefiltert,      | Zeilen (nach Filter)
-     |                      | sortiert, geblaettert                      |
-   3 | B  (+F/S/P)          | Array nur dieses Bereichs aus "arr"        | Zeilen des Bereichs
-   4 | A  (+F), ohne B      | Array [werte] aus der "obj"-Liste          | -
-   5 | A + B  (+F)          | Array [werte] nur dieses Bereichs          | -
+  Nr | Parameter            | Ergebnis
+  ---+----------------------+-----------------------------------------------------
+   1 | (keine)              | komplettes Objekt {"obj":..,"arr":..}
+   2 | F/S/P, ohne B        | {"anzahl":n, "daten":[...]} aus der "obj"-Liste,
+     |                      | gefiltert, sortiert, geblaettert
+   3 | B  (+F/S/P)          | {"anzahl":n, "daten":[...]} nur dieses Bereichs
+   4 | A  (+F), ohne B      | [werte] aus der "obj"-Liste
+   5 | A + B  (+F)          | [werte] nur dieses Bereichs
 
 
 6. BEISPIELE  (Endpoint "links" mit art "arr", Feld "kategorie")
@@ -177,31 +184,33 @@
       komplettes JSON wie bisher
 
   .../api.xsp/links?sort=titel
-      {"Kap1":[..sortiert..],"Kap2":[..sortiert..]}
+      {"anzahl":57,"anzahlJeBereich":{"Kap1":42,"Kap2":15},
+       "daten":{"Kap1":[..sortiert..],"Kap2":[..sortiert..]}}
 
   .../api.xsp/links?start=0&limit=5
-      je Bereich die ersten 5 Zeilen
+      je Bereich die ersten 5 Zeilen (unter "daten")
 
   .../api.xsp/links?start=5&limit=5&sort=-datum
       je Bereich die Zeilen 6-10, neueste zuerst
 
   .../api.xsp/links?bereich=Kap1
-      [..alle Zeilen von Kap1..]
+      {"anzahl":42,"daten":[..alle Zeilen von Kap1..]}
 
   .../api.xsp/links?bereich=Kap1&sort=titel&start=0&limit=10
-      erste 10 Zeilen von Kap1, nach Titel
+      {"anzahl":42,"daten":[..erste 10 Zeilen von Kap1, nach Titel..]}
 
   .../api.xsp/links?feld=kategorie&wert=News
-      {"Kap1":[..nur News..],"Kap2":[..nur News..]}
+      {"anzahl":..,"anzahlJeBereich":{..},
+       "daten":{"Kap1":[..nur News..],"Kap2":[..nur News..]}}
 
   .../api.xsp/links?feld=kategorie&wert=News&bereich=Kap1&sort=titel
-      [..nur News aus Kap1, nach Titel..]
+      {"anzahl":..,"daten":[..nur News aus Kap1, nach Titel..]}
 
   .../api.xsp/links?filter=kategorie:News|Info
-      {"Kap1":[..News oder Info..],"Kap2":[..News oder Info..]}
+      wie oben, "daten" je Bereich nur News oder Info
 
   .../api.xsp/links?filter=kategorie:News|Info&filter=typ:Artikel&bereich=Kap1
-      [..Kap1, Kategorie News oder Info UND Typ Artikel..]
+      {"anzahl":..,"daten":[..Kap1, Kategorie News oder Info UND Typ Artikel..]}
 
   .../api.xsp/links?auswahl=kategorie
       {"Kap1":["Info","News"],"Kap2":["Aerger","News"]}
@@ -216,17 +225,10 @@
       je Bereich nur die Kategorien der Zeilen mit tag "x"
 
   .../api.xsp/links?bereich=Kap1&limit=0
-      [] - nur die Gesamtzahl von Kap1 steht in X-Total-Count
-
-  .../api.xsp/links?bereich=Kap1&limit=10&anzahl=1
-      {"anzahl":42,"daten":[..erste 10 Zeilen von Kap1..]}
-
-  .../api.xsp/links?limit=5&anzahl=1
-      {"anzahl":57,"anzahlJeBereich":{"Kap1":42,"Kap2":15},
-       "daten":{"Kap1":[..5..],"Kap2":[..5..]}}
+      {"anzahl":42,"daten":[]} - nur die Anzahl von Kap1
 
   .../api.xsp/news?sort=-datum&limit=5         (art "obj")
-      die 5 neuesten Eintraege als Array
+      {"anzahl":..,"daten":[..die 5 neuesten Eintraege..]}
 
 
 7. HTTP-HEADER UND STATUS
@@ -242,10 +244,11 @@
                   Ein zweiter Aufruf derselben URL ohne Datenaenderung
                   liefert also 304.
   Cache-Control   "no-cache, private" (Browser fragt jedes Mal nach).
-  X-Total-Count   Gesamtzahl der Zeilen vor dem Blaettern, siehe Tabellen.
-                  Bei auswahl und ohne Parameter nicht gesetzt.
-                  Kann JavaScript ihn nicht lesen (Access-Control-Expose-
-                  Headers vom Server ueberschrieben), anzahl=1 verwenden.
+  X-Total-Count   Gesamtzahl der Zeilen vor dem Blaettern, gleich "anzahl"
+                  im JSON. Bei auswahl und ohne Parameter nicht gesetzt.
+                  Hinweis: Auf dem Server wird Access-Control-Expose-Headers
+                  mit "Location" ueberschrieben, JavaScript kann den Header
+                  deshalb cross-origin nicht lesen - "anzahl" verwenden.
   Content-Type    application/json; charset=UTF-8
   Access-Control-Expose-Headers
                   "X-Total-Count, ETag" - damit JavaScript diese Header auch
