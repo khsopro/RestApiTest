@@ -4,6 +4,11 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.security.MessageDigest;
 import java.text.Collator;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -14,6 +19,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.faces.context.FacesContext;
 import javax.servlet.http.*;
@@ -85,7 +92,7 @@ public class ApiServiceBean {
             @SuppressWarnings("unchecked")
             Map<String, String[]> paramValues = fc.getExternalContext().getRequestParameterValuesMap();
             List<FieldFilter> filters = parseFilters(paramValues.get("filter"),
-                params.get("feld"), params.get("wert"), getFieldNames(config));
+                params.get("feld"), params.get("wert"), getFieldTypes(config));
 
             boolean paged = bereich != null || sort != null || auswahl != null || !filters.isEmpty()
                 || params.containsKey("start") || params.containsKey("limit");
@@ -556,15 +563,18 @@ public class ApiServiceBean {
 
     /**
      * Ein Filter: Feld und erlaubte Werte. Eine Zeile passt, wenn ihr Feld
-     * einen der Werte hat (ODER).
+     * einen der Werte hat (ODER). Ein Wert kann mit >=, <=, > oder <
+     * beginnen, siehe matches().
      */
     private static final class FieldFilter {
         final String field;
         final List<String> values;
+        final boolean unixdate;
 
-        FieldFilter(String field, List<String> values) {
+        FieldFilter(String field, List<String> values, boolean unixdate) {
             this.field = field;
             this.values = values;
+            this.unixdate = unixdate;
         }
     }
 
@@ -575,7 +585,9 @@ public class ApiServiceBean {
      * ohne Wert werden ignoriert, wie unbekannte Sortierfelder.
      */
     private List<FieldFilter> parseFilters(String[] filterParams, String feld, String wert,
-            Set<String> fieldNames) {
+            Map<String, String> fieldTypes) {
+
+        Set<String> fieldNames = fieldTypes.keySet();
 
         List<FieldFilter> filters = new ArrayList<FieldFilter>();
 
@@ -597,7 +609,7 @@ public class ApiServiceBean {
                     }
                 }
                 if(fieldNames.contains(field) && !values.isEmpty()) {
-                    filters.add(new FieldFilter(field, values));
+                    filters.add(new FieldFilter(field, values, "unixdate".equals(fieldTypes.get(field))));
                 }
             }
         }
@@ -605,7 +617,8 @@ public class ApiServiceBean {
         feld = trimToNull(feld);
         wert = trimToNull(wert);
         if(feld != null && wert != null && fieldNames.contains(feld)) {
-            filters.add(new FieldFilter(feld, Collections.singletonList(wert)));
+            filters.add(new FieldFilter(feld, Collections.singletonList(wert),
+                "unixdate".equals(fieldTypes.get(feld))));
         }
 
         return filters;
@@ -655,7 +668,7 @@ public class ApiServiceBean {
             Object value = row.opt(f.field);
             boolean any = false;
             for(String wert : f.values) {
-                if(matches(value, wert)) {
+                if(matches(value, wert, f.unixdate)) {
                     any = true;
                     break;
                 }
@@ -667,19 +680,210 @@ public class ApiServiceBean {
         return true;
     }
 
-    private static boolean matches(Object value, String wert) {
+    private static final String[] OPERATORS = {">=", "<=", ">", "<"};
+
+    /**
+     * Prueft einen Feldwert gegen einen Filterwert.
+     *
+     * Ohne Operator: gleicher Text (ohne Gross-/Kleinschreibung). Ist der
+     * Filterwert ein Datum ohne Uhrzeit, passt bei Datumswerten auch jeder
+     * Zeitpunkt an diesem Tag.
+     *
+     * Mit >=, <=, > oder < davor: Vergleich als Datum (siehe parseDate),
+     * sonst als Zahl. Bei einem Datum ohne Uhrzeit zaehlt der ganze Tag:
+     * ">=25.03.2025" ab 25.03. 00:00, "<=31.12.2025" bis einschliesslich
+     * 31.12., ">25.03.2025" ab 26.03., "<25.03.2025" bis 24.03.
+     * Werte, die sich nicht als Datum bzw. Zahl lesen lassen, passen nicht.
+     *
+     * unixdate: das Feld hat type "unixdate", Zahlen sind dann Sekunden
+     * seit 1970.
+     */
+    private static boolean matches(Object value, String wert, boolean unixdate) {
         if(value instanceof JSONArray) {
             JSONArray values = (JSONArray) value;
             for(int i = 0; i < values.length(); i++) {
-                if(matches(values.opt(i), wert)) {
+                if(matches(values.opt(i), wert, unixdate)) {
                     return true;
                 }
             }
             return false;
         }
 
-        String text = valueText(value);
-        return text != null && text.equalsIgnoreCase(wert);
+        String op = null;
+        for(String o : OPERATORS) {
+            if(wert.startsWith(o)) {
+                op = o;
+                break;
+            }
+        }
+
+        if(op == null) {
+            String text = valueText(value);
+            if(text != null && text.equalsIgnoreCase(wert)) {
+                return true;
+            }
+
+            ParsedDate day = parseDate(wert);
+            if(day != null && day.dateOnly) {
+                LocalDateTime v = valueDate(value, unixdate);
+                return v != null && !v.isBefore(day.time) && v.isBefore(day.time.plusDays(1));
+            }
+            return false;
+        }
+
+        String operand = wert.substring(op.length()).trim();
+
+        ParsedDate d = parseDate(operand);
+        if(d != null) {
+            LocalDateTime v = valueDate(value, unixdate);
+            if(v == null) {
+                return false;
+            }
+            if(">=".equals(op)) {
+                return !v.isBefore(d.time);
+            }
+            if(">".equals(op)) {
+                return d.dateOnly ? !v.isBefore(d.time.plusDays(1)) : v.isAfter(d.time);
+            }
+            if("<=".equals(op)) {
+                return d.dateOnly ? v.isBefore(d.time.plusDays(1)) : !v.isAfter(d.time);
+            }
+            return v.isBefore(d.time);
+        }
+
+        Double n = parseNumber(operand);
+        Double v = (value instanceof Number) ? Double.valueOf(((Number) value).doubleValue()) : parseNumber(valueText(value));
+        if(n == null || v == null) {
+            return false;
+        }
+        int c = Double.compare(v.doubleValue(), n.doubleValue());
+        if(">=".equals(op)) {
+            return c >= 0;
+        }
+        if(">".equals(op)) {
+            return c > 0;
+        }
+        if("<=".equals(op)) {
+            return c <= 0;
+        }
+        return c < 0;
+    }
+
+    private static Double parseNumber(String text) {
+        if(text == null) {
+            return null;
+        }
+        try {
+            return Double.valueOf(text.trim().replace(',', '.'));
+        } catch(NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Datum eines Feldwerts in der Zeitzone des Servers: Sekunden seit 1970
+     * bei "unixdate", sonst ein Text, den parseDate() lesen kann (z.B. die
+     * GMT-Zeit bei type "date"). null, wenn der Wert kein Datum ist.
+     */
+    private static LocalDateTime valueDate(Object value, boolean unixdate) {
+        if(value instanceof Number) {
+            if(!unixdate) {
+                return null;
+            }
+            return Instant.ofEpochSecond(((Number) value).longValue())
+                .atZone(ZoneId.systemDefault()).toLocalDateTime();
+        }
+        ParsedDate d = parseDate(valueText(value));
+        return (d != null) ? d.time : null;
+    }
+
+    private static final class ParsedDate {
+        final LocalDateTime time;
+        final boolean dateOnly;
+
+        ParsedDate(LocalDateTime time, boolean dateOnly) {
+            this.time = time;
+            this.dateOnly = dateOnly;
+        }
+    }
+
+    // TT.MM.JJJJ [HH:MM[:SS]], JJJJ-MM-TT[THH:MM[:SS]], MM/TT/JJJJ [HH:MM[:SS] [AM|PM]];
+    // danach optional GMT, UTC, Z oder +01:00 (dann wird in Serverzeit umgerechnet).
+    private static final Pattern DATE_DE = Pattern.compile(
+        "(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4}|\\d{2})(?:[ T,]+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?(.*)");
+    private static final Pattern DATE_ISO = Pattern.compile(
+        "(\\d{4})-(\\d{1,2})-(\\d{1,2})(?:[ T](\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\.\\d+)?)?(.*)");
+    private static final Pattern DATE_US = Pattern.compile(
+        "(\\d{1,2})/(\\d{1,2})/(\\d{4}|\\d{2})(?:[ T,]+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?\\s*(AM|PM)?)?(.*)",
+        Pattern.CASE_INSENSITIVE);
+    private static final Pattern ZONE = Pattern.compile("\\s*(GMT|UTC|Z|[+-]\\d{2}:?\\d{2})?\\s*",
+        Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Liest ein Datum mit optionaler Uhrzeit. Zweistellige Jahre zaehlen
+     * als 20xx. Mit Zeitzone (GMT/UTC/Z/+hh:mm) wird in die Zeitzone des
+     * Servers umgerechnet, ohne gilt die Zeit als Serverzeit. null, wenn der
+     * Text kein solches Datum ist.
+     */
+    private static ParsedDate parseDate(String text) {
+        if(text == null) {
+            return null;
+        }
+        text = text.trim();
+
+        try {
+            Matcher m = DATE_DE.matcher(text);
+            if(m.matches()) {
+                return toParsedDate(year(m.group(3)), m.group(2), m.group(1),
+                    m.group(4), m.group(5), m.group(6), null, m.group(7));
+            }
+            m = DATE_ISO.matcher(text);
+            if(m.matches()) {
+                return toParsedDate(Integer.parseInt(m.group(1)), m.group(2), m.group(3),
+                    m.group(4), m.group(5), m.group(6), null, m.group(7));
+            }
+            m = DATE_US.matcher(text);
+            if(m.matches()) {
+                return toParsedDate(year(m.group(3)), m.group(1), m.group(2),
+                    m.group(4), m.group(5), m.group(6), m.group(7), m.group(8));
+            }
+        } catch(DateTimeException e) {
+            // z.B. 31.02.2025
+        }
+        return null;
+    }
+
+    private static int year(String y) {
+        int year = Integer.parseInt(y);
+        return (y.length() == 2) ? 2000 + year : year;
+    }
+
+    private static ParsedDate toParsedDate(int year, String month, String day, String hour,
+            String minute, String second, String ampm, String rest) {
+
+        Matcher zone = ZONE.matcher(rest != null ? rest : "");
+        if(!zone.matches()) {
+            return null;
+        }
+
+        int h = (hour != null) ? Integer.parseInt(hour) : 0;
+        if(ampm != null) {
+            h = (h % 12) + ("PM".equalsIgnoreCase(ampm) ? 12 : 0);
+        }
+
+        LocalDateTime time = LocalDateTime.of(year, Integer.parseInt(month), Integer.parseInt(day), h,
+            (minute != null) ? Integer.parseInt(minute) : 0,
+            (second != null) ? Integer.parseInt(second) : 0);
+
+        String z = zone.group(1);
+        if(z != null) {
+            ZoneOffset offset = ("GMT".equalsIgnoreCase(z) || "UTC".equalsIgnoreCase(z) || "Z".equalsIgnoreCase(z))
+                ? ZoneOffset.UTC
+                : ZoneOffset.of(z.length() == 5 ? z.substring(0, 3) + ":" + z.substring(3) : z);
+            time = time.atOffset(offset).atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime();
+        }
+
+        return new ParsedDate(time, hour == null);
     }
 
     /**
@@ -773,6 +977,28 @@ public class ApiServiceBean {
         }
         String text = value.toString().trim();
         return text.isEmpty() ? null : text;
+    }
+
+    /**
+     * Die json-Namen aus "fields" der Config mit ihrem "type" (klein
+     * geschrieben, "string" wenn keiner angegeben ist).
+     */
+    private Map<String, String> getFieldTypes(Map<String, Object> config) {
+        Map<String, String> types = new LinkedHashMap<String, String>();
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> fields = (List<Map<String, Object>>) config.get("fields");
+        if(fields != null) {
+            for(Map<String, Object> f : fields) {
+                Object json = f.get("json");
+                if(json != null) {
+                    Object type = f.get("type");
+                    types.put(json.toString(), (type != null) ? type.toString().trim().toLowerCase() : "string");
+                }
+            }
+        }
+
+        return types;
     }
 
     /**

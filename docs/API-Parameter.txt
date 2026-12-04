@@ -1,6 +1,6 @@
 ================================================================================
  REST-API (XPages, ApiServiceBean) - URL-Parameter und Kombinationen
- Stand: Antworten mit Parametern immer mit Anzahl ({"anzahl","daten"})
+ Stand: Datums- und Zahlenvergleiche im filter (>=, <=, >, <)
 ================================================================================
 
 
@@ -67,6 +67,33 @@
       - feld muss ein json-Name aus "fields" sein. Ein filter mit
         unbekanntem Feld, ohne ":" oder ohne Wert wird ignoriert, die
         anderen gelten weiter.
+
+      Vergleiche (Datum und Zahl): Ein Wert darf mit >=, <=, > oder <
+      beginnen.
+          filter=datum:>=25.03.2025                         ab 25.03.2025
+          filter=datum:<=31.12.2025                         bis einschl. 31.12.
+          filter=datum:>=25.03.2025&filter=datum:<=31.12.2025   Zeitraum
+          filter=datum:<01.01.2024|>=25.03.2025             zwei Bereiche (ODER)
+          filter=datum:25.03.2025                           genau dieser Tag
+          filter=datum:>=25.03.2025 14:30                   ab Uhrzeit
+          filter=preis:>=10                                 Zahlen
+      - Datum ohne Uhrzeit = ganzer Tag:
+          >=25.03.2025  ab 25.03. 00:00      >25.03.2025   ab 26.03.
+          <=25.03.2025  bis 25.03. 23:59:59  <25.03.2025   bis 24.03.
+      - Datumsformate im Filter: 25.03.2025, 25.03.25, 2025-03-25,
+        jeweils optional mit Uhrzeit (25.03.2025 14:30, 2025-03-25T14:30).
+      - Feldwerte, die als Datum erkannt werden:
+          type "unixdate"  Sekunden seit 1970 (empfohlen, auch fuer sort)
+          type "date"      GMT-Text, z.B. "25.03.2025 13:30:00 GMT" -
+                           wird in die Zeitzone des Servers umgerechnet
+          Text             z.B. "25.03.2025", "2025-03-25T14:30",
+                           "12/31/2025 10:00 PM"
+      - Verglichen wird in der Zeitzone des Servers.
+      - Zahlen: Komma oder Punkt als Dezimaltrenner (10,5 = 10.5).
+      - Werte, die sich nicht als Datum bzw. Zahl lesen lassen (leer,
+        Text), passen bei Vergleichen nie.
+      - In JavaScript den ganzen filter-Wert mit encodeURIComponent
+        kodieren (wegen >, <, = und Leerzeichen).
       - Ohne bereich bei "arr": je Bereich gefiltert, alle Bereiche bleiben
         enthalten (leere als []).
 
@@ -211,6 +238,12 @@
 
   .../api.xsp/links?filter=kategorie:News|Info&filter=typ:Artikel&bereich=Kap1
       {"anzahl":..,"daten":[..Kap1, Kategorie News oder Info UND Typ Artikel..]}
+
+  .../api.xsp/links?filter=datum:>=25.03.2025
+      nur Zeilen ab dem 25.03.2025 (je Bereich)
+
+  .../api.xsp/links?filter=datum:>=01.01.2025&filter=datum:<=31.03.2025&sort=-datum
+      erstes Quartal 2025, neueste zuerst
 
   .../api.xsp/links?auswahl=kategorie
       {"Kap1":["Info","News"],"Kap2":["Aerger","News"]}
