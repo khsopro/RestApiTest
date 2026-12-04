@@ -58,15 +58,21 @@
         dasselbe Feld.
           filter=kategorie:News|Info&filter=typ:Artikel
           filter=tags:x&filter=tags:y      (Zeile hat tag x UND tag y)
-      - Feldname bis zum ERSTEN ":", ein ":" im Wert ist also moeglich:
-          filter=zeit:10:30
+      - Feldname bis zum ERSTEN ":", "=", ">" oder "<". Der ":" darf also
+        auch fehlen, beides geht:
+          filter=datum:>=25.03.2025    filter=datum>=25.03.2025
+          filter=kategorie:News        filter=kategorie=News
+        Ein ":" im Wert ist moeglich: filter=zeit:10:30
       - Ein Wert, der selbst "|" enthaelt, kann nicht gefiltert werden.
       - Vergleich ohne Gross-/Kleinschreibung und ohne Leerzeichen am Rand.
       - Mehrwertige Felder: ein passender Einzelwert reicht.
       - Zahlen wie im JSON: 2 passt auf 2 bzw. 2.0.
-      - feld muss ein json-Name aus "fields" sein. Ein filter mit
-        unbekanntem Feld, ohne ":" oder ohne Wert wird ignoriert, die
-        anderen gelten weiter.
+      - feld muss ein json-Name aus "fields" sein, Gross-/Kleinschreibung
+        zaehlt ("Datum" ist nicht "datum"). Ein filter mit unbekanntem Feld,
+        ohne Trennzeichen oder ohne Wert (auch "datum>=") wird ignoriert,
+        die anderen gelten weiter.
+        Pruefen: Mit gueltigem Filter kommt {"anzahl":..,"daten":..}; kommt
+        das JSON wie ohne Parameter, wurde der Filter ignoriert.
 
       Vergleiche (Datum und Zahl): Ein Wert darf mit >=, <=, > oder <
       beginnen.

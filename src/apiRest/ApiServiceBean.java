@@ -580,9 +580,11 @@ public class ApiServiceBean {
 
     /**
      * Liest "filter=feld:wert1|wert2" (beliebig oft) und das einfache
-     * "feld=x&wert=y". Feldname bis zum ersten ":", Werte durch "|" getrennt
-     * (bei "wert" wird nicht getrennt). Filter mit unbekanntem Feld oder
-     * ohne Wert werden ignoriert, wie unbekannte Sortierfelder.
+     * "feld=x&wert=y". Feldname bis zum ersten ":", "=", "<" oder ">" -
+     * "datum>=25.03.2025" und "kategorie=News" gehen also auch ohne ":".
+     * Werte durch "|" getrennt (bei "wert" wird nicht getrennt). Filter mit
+     * unbekanntem Feld oder ohne Wert werden ignoriert, wie unbekannte
+     * Sortierfelder.
      */
     private List<FieldFilter> parseFilters(String[] filterParams, String feld, String wert,
             Map<String, String> fieldTypes) {
@@ -596,15 +598,24 @@ public class ApiServiceBean {
                 if(param == null) {
                     continue;
                 }
-                int sep = param.indexOf(':');
-                if(sep <= 0) {
+                int sep = 0;
+                while(sep < param.length() && ":=<>".indexOf(param.charAt(sep)) < 0) {
+                    sep++;
+                }
+                if(sep == 0 || sep == param.length()) {
                     continue;
                 }
                 String field = param.substring(0, sep).trim();
+
+                // ":" und "=" trennen nur, "<"/">" gehoeren zum Vergleich
+                char c = param.charAt(sep);
+                String rest = (c == ':' || c == '=') ? param.substring(sep + 1) : param.substring(sep);
+
                 List<String> values = new ArrayList<String>();
-                for(String v : param.substring(sep + 1).split("\\|")) {
+                for(String v : rest.split("\\|")) {
                     String value = trimToNull(v);
-                    if(value != null) {
+                    // leere Werte und ein Operator ohne Wert ("datum>=") zaehlen nicht
+                    if(value != null && trimToNull(value.replaceFirst("^(>=|<=|>|<)", "")) != null) {
                         values.add(value);
                     }
                 }
