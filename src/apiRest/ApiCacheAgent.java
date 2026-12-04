@@ -538,10 +538,12 @@ public class ApiCacheAgent extends AgentBase {
      */
     private void writeJson(Session session, Document doc, String json) throws Exception {
 
-        Item existing = doc.getFirstItem("Json");
-        if(existing != null) {
-            existing.remove();
-        }
+        // Alten Inhalt vollstaendig entfernen. Ein grosses MIME-Item besteht
+        // aus mehreren Items gleichen Namens, groessere Teile legt Domino
+        // zusaetzlich als Dateianhang ($FILE) ab. Nur das erste Item zu
+        // loeschen liess die restlichen Teile und Anhaenge bei jedem Neubau
+        // liegen. Das Cache-Dokument hat keine anderen Anhaenge.
+        removeItems(doc, "Json", "$FILE");
 
         // Domino haengt bei jedem Speichern eines MIME-Items eine Zeile an
         // $MIMETrack an. Da das Cache-Dokument bei jedem Lauf neu
@@ -557,7 +559,27 @@ public class ApiCacheAgent extends AgentBase {
         body.setContentFromText(stream, "application/json; charset=UTF-8", MIMEEntity.ENC_NONE);
         body.encodeContent(MIMEEntity.ENC_BASE64);
 
+        // MIME-Inhalt ins Dokument uebernehmen, bevor es gespeichert wird.
+        doc.closeMIMEEntities(true, "Json");
+
         stream.close();
+    }
+
+    /**
+     * Entfernt alle Items mit den angegebenen Namen, auch mehrere Items
+     * gleichen Namens (MIME-Teile, Dateianhaenge).
+     */
+    private void removeItems(Document doc, String... names) throws NotesException {
+        Vector items = doc.getItems();
+        for(Object o : items) {
+            Item item = (Item) o;
+            for(String name : names) {
+                if(name.equalsIgnoreCase(item.getName())) {
+                    item.remove();
+                    break;
+                }
+            }
+        }
     }
 
     private String hashETag(String content) {
