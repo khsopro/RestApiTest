@@ -71,10 +71,10 @@ public class ApiServiceBean {
 
             // Paging/Sortierung/Filter nur, wenn einer der Parameter gesetzt
             // ist. Ohne Parameter wird das JSON unveraendert wie bisher
-            // geliefert. Mit Parametern: bei "arr" ohne "bereich" weiter als
-            // Objekt der Bereiche, gefiltert, sortiert und geblaettert wird
-            // je Bereich; mit "bereich" und bei "obj" als Array. Jedes
-            // Zeilen-Array endet mit {"anzahl":n} (Zeilen vor start/limit).
+            // geliefert. Mit Parametern immer als {"anzahl":..,"daten":..};
+            // "daten" ist bei "arr" ohne "bereich" das Objekt der Bereiche
+            // (gefiltert, sortiert und geblaettert je Bereich, dazu
+            // "anzahlJeBereich"), mit "bereich" und bei "obj" ein Array.
             // "auswahl=feld" liefert stattdessen die vorkommenden Werte des
             // Feldes. "filter=feld:wert1|wert2" (mehrfach moeglich) bzw.
             // "feld=x&wert=y" liefern nur die passenden Zeilen.
@@ -160,15 +160,25 @@ public class ApiServiceBean {
 
                 if(bereich == null && "arr".equals(config.get("art"))) {
                     // X-Total-Count = alle (gefilterten) Zeilen ueber alle Bereiche
-                    response.setHeader("X-Total-Count", String.valueOf(filterRows(data.all, filters).length()));
-                    writer.write(pageGroups(data.groups, filters, sort, config, start, limit));
+                    int total = filterRows(data.all, filters).length();
+                    response.setHeader("X-Total-Count", String.valueOf(total));
+
+                    // Gesamtzahl immer auch im JSON: X-Total-Count kann
+                    // JavaScript nicht lesen, wenn der Server die CORS-Freigabe
+                    // Access-Control-Expose-Headers ueberschreibt.
+                    writer.write("{\"anzahl\":" + total
+                        + ",\"anzahlJeBereich\":" + groupCounts(data.groups, filters)
+                        + ",\"daten\":" + pageGroups(data.groups, filters, sort, config, start, limit) + "}");
                     return;
                 }
 
                 List<Object> sorted = sortRows(filterRows(data.select(bereich), filters), sort, config);
 
                 response.setHeader("X-Total-Count", String.valueOf(sorted.size()));
-                writer.write(pageOf(sorted, start, limit).toString());
+
+                // Gesamtzahl immer auch im JSON, siehe oben
+                writer.write("{\"anzahl\":" + sorted.size()
+                    + ",\"daten\":" + pageOf(sorted, start, limit).toString() + "}");
 
             } finally {
                 if(cacheDoc != null) {
@@ -216,12 +226,11 @@ public class ApiServiceBean {
      * Antwort samt alten Headern. Mit neuer Version passt kein alter ETag
      * mehr, jeder Browser laedt einmal neu.
      * 2 = Access-Control-Expose-Headers eingefuehrt.
-     * 4 = Antworten wieder ohne {"anzahl":..,"daten":..} (3 war kurz
-     *     ausgeliefert und wird damit verworfen).
-     * 5 = Bereichs-Ausgabe mit "anzahl" neben den Bereichen.
-     * 6 = stattdessen {"anzahl":n} als letztes Element jedes Zeilen-Arrays.
+     * 3 = Antworten mit Parametern immer als {"anzahl":..,"daten":..}.
+     * 4-6 = andere Varianten der Anzahl, wieder verworfen.
+     * 7 = wieder wie 3: {"anzahl":..,"daten":..}.
      */
-    private static final String RESPONSE_VERSION = "6";
+    private static final String RESPONSE_VERSION = "7";
 
     /**
      * Sucht das vom ApiCacheAgent vorgebaute Cache-Dokument fuer den
@@ -427,7 +436,7 @@ public class ApiServiceBean {
      * Filtert, sortiert und blaettert jeden Bereich fuer sich und schreibt sie als
      * Objekt {"Kap1":[...],"Kap2":[...]} in View-Reihenfolge (ein
      * JSONObject wuerde die Reihenfolge verlieren). Bereiche, deren Seite
-     * leer ist, bleiben enthalten (nur mit dem anzahl-Element, siehe pageOf).
+     * leer ist, bleiben mit [] enthalten.
      */
     private String pageGroups(Map<String, JSONArray> groups, List<FieldFilter> filters, String sort,
             Map<String, Object> config, int start, int limit) throws Exception {
@@ -447,14 +456,24 @@ public class ApiServiceBean {
     }
 
     /**
-     * Die Seite start/limit aus rows, dazu als letztes Element
-     * {"anzahl":n} mit der Zahl aller Zeilen vor start/limit. Damit sieht das
-     * Frontend, ob es weitere Seiten gibt, auch wenn es den Header
-     * X-Total-Count nicht lesen darf (CORS-Freigabe vom Server
-     * ueberschrieben). Wer die Zeilen durchlaeuft, muss das letzte Element
-     * auslassen.
+     * Anzahl der (gefilterten) Zeilen je Bereich, als Objekt
+     * {"Kap1":3,"Kap2":0} in View-Reihenfolge.
      */
-    private JSONArray pageOf(List<Object> rows, int start, int limit) throws Exception {
+    private String groupCounts(Map<String, JSONArray> groups, List<FieldFilter> filters) {
+        StringBuilder out = new StringBuilder("{");
+
+        for(Map.Entry<String, JSONArray> e : groups.entrySet()) {
+            if(out.length() > 1) {
+                out.append(',');
+            }
+            out.append(JSONObject.quote(e.getKey())).append(':')
+               .append(filterRows(e.getValue(), filters).length());
+        }
+
+        return out.append('}').toString();
+    }
+
+    private JSONArray pageOf(List<Object> rows, int start, int limit) {
         int total = rows.size();
         int from = Math.min(start, total);
         int to = (int) Math.min((long) from + limit, total);
@@ -463,11 +482,6 @@ public class ApiServiceBean {
         for(int i = from; i < to; i++) {
             page.put(rows.get(i));
         }
-
-        JSONObject count = new JSONObject();
-        count.put("anzahl", total);
-        page.put(count);
-
         return page;
     }
 
