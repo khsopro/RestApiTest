@@ -49,6 +49,16 @@ import org.json.JSONObject;
 public class ApiCacheAgent extends AgentBase {
 
     private static final String CACHE_FORM = "ApiCache";
+
+    /**
+     * Speicherformat der Cache-Dokumente. Ein Dokument mit unveraendertem
+     * ETag wird nur dann nicht neu geschrieben, wenn es schon in diesem
+     * Format vorliegt. Hochzaehlen, wenn sich die Art der Speicherung
+     * aendert (z.B. Kodierung), damit alte Dokumente einmal neu geschrieben
+     * werden.
+     * 2 = Base64-MIME, alte MIME-Teile und $FILE-Anhaenge entfernt.
+     */
+    private static final String CACHE_FORMAT = "2";
     private static final String CONFIG_VIEW = "vwVariableAll";
     private static final String DEFAULT_CACHE_VIEW = "vwApiCache";
     private static final String AGENT_CONFIG_PROFILE = "ApiCacheConfig";
@@ -484,6 +494,19 @@ public class ApiCacheAgent extends AgentBase {
 
         Document cacheDoc = findCacheDocument(db, endpoint, config);
 
+        // JSON unveraendert (gleicher ETag) und Dokument schon im aktuellen
+        // Format: nichts schreiben. Spart Speichern, Replikation und
+        // Indexaktualisierung; LastBuilt bleibt der Zeitpunkt der letzten
+        // tatsaechlichen Aenderung.
+        if(cacheDoc != null && etag != null
+                && etag.equals(cacheDoc.getItemValueString("ETag"))
+                && CACHE_FORMAT.equals(cacheDoc.getItemValueString("CacheFormat"))) {
+            cacheDoc.recycle();
+            System.out.println("ApiCacheAgent: Endpoint '" + endpoint + "' unveraendert, nicht gespeichert ("
+                + (System.currentTimeMillis() - started) + " ms).");
+            return;
+        }
+
         if(cacheDoc == null) {
             cacheDoc = db.createDocument();
             cacheDoc.replaceItemValue("Form", CACHE_FORM);
@@ -493,6 +516,7 @@ public class ApiCacheAgent extends AgentBase {
         writeJson(session, cacheDoc, json);
 
         cacheDoc.replaceItemValue("ETag", etag);
+        cacheDoc.replaceItemValue("CacheFormat", CACHE_FORMAT);
         cacheDoc.replaceItemValue("LastBuilt", session.createDateTime(new Date()));
         cacheDoc.save(true, false);
         cacheDoc.recycle();
