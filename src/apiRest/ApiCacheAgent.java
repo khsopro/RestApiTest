@@ -150,9 +150,10 @@ public class ApiCacheAgent extends AgentBase {
 
             String currentServer = db.getServer();
 
+            // Auf allen anderen Servern still beenden: der Agent laeuft
+            // ("Any server") ueberall, eine Meldung wuerde dort nur das Log
+            // fuellen.
             if(!configuredServer.equalsIgnoreCase(currentServer)) {
-                System.out.println("ApiCacheAgent: Konfigurierter Server '" + configuredServer
-                    + "' stimmt nicht mit aktuellem Server '" + currentServer + "' ueberein - abgebrochen.");
                 return;
             }
 
