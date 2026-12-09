@@ -68,6 +68,19 @@ public class ApiCacheAgent extends AgentBase {
     private static final long DEFAULT_UPDATE_INTERVAL_MILLIS = 30L * 60L * 1000L;
     private static final long DEFAULT_REQUEST_RETENTION_MILLIS = 24L * 60L * 60L * 1000L;
 
+    // -------- Zusammenfassung des Laufs --------
+    // Statt vieler Einzelmeldungen schreibt der Agent am Ende eine Zeile ins
+    // Log (logSummary), und nur, wenn etwas passiert ist. Exceptions werden
+    // weiterhin sofort mit Stacktrace ausgegeben.
+
+    private String runMode = null;
+    private int savedCount = 0;
+    private int unchangedCount = 0;
+    private int requestCount = 0;
+    private int deletedCount = 0;
+    private int errorCount = 0;
+    private final List<String> notes = new ArrayList<String>();
+
     /**
      * Liest ein Millisekunden-Feld aus dem Profildokument "ApiCacheConfig" -
      * als Zahl- oder Textfeld. Fehlt es oder ist es ungueltig (nicht
@@ -96,8 +109,7 @@ public class ApiCacheAgent extends AgentBase {
         }
 
         if(millis <= 0) {
-            System.out.println("ApiCacheAgent: Kein gueltiges '" + field + "' im Profildokument '"
-                + AGENT_CONFIG_PROFILE + "', verwende " + defaultMillis + " ms.");
+            notes.add("kein gueltiges '" + field + "' in " + AGENT_CONFIG_PROFILE + ", Standard " + defaultMillis + " ms");
             millis = defaultMillis;
         }
 
@@ -128,6 +140,8 @@ public class ApiCacheAgent extends AgentBase {
 
     public void NotesMain() {
 
+        long runStarted = System.currentTimeMillis();
+
         try {
             Session session = getSession();
             AgentContext agentContext = session.getAgentContext();
@@ -143,8 +157,9 @@ public class ApiCacheAgent extends AgentBase {
             String configuredServer = getConfiguredAgentServer(db);
 
             if(configuredServer.isEmpty()) {
-                System.out.println("ApiCacheAgent: Kein Server im Profildokument '" + AGENT_CONFIG_PROFILE
-                    + "' (Feld 'AgentServer') konfiguriert oder Profildokument nicht gefunden - abgebrochen.");
+                runMode = "abgebrochen";
+                notes.add("kein Server im Profildokument '" + AGENT_CONFIG_PROFILE
+                    + "' (Feld 'AgentServer') konfiguriert oder Profildokument nicht gefunden");
                 return;
             }
 
@@ -170,16 +185,18 @@ public class ApiCacheAgent extends AgentBase {
 
             if(contextDoc != null) {
                 String endpoint = contextDoc.getItemValueString("Titel").trim().toLowerCase();
+                runMode = "Einzelaufruf '" + endpoint + "'";
 
                 if(!endpoint.isEmpty()) {
                     try {
                         buildAndStore(session, db, endpoint, contextDoc);
                     } catch(Exception e) {
+                        errorCount++;
                         System.out.println("ApiCacheAgent: Fehler bei gezieltem Aufruf fuer Endpoint '" + endpoint + "': " + e);
                         e.printStackTrace();
                     }
                 } else {
-                    System.out.println("ApiCacheAgent: Gezielter Aufruf ohne 'Titel' im uebergebenen Dokument, uebersprungen.");
+                    notes.add("uebergebenes Dokument ohne 'Titel', uebersprungen");
                     contextDoc.recycle();
                 }
 
@@ -207,10 +224,8 @@ public class ApiCacheAgent extends AgentBase {
             long lastRequest = (long) state.getItemValueDouble("LastRequestMillis");
             long lastFullRun = (long) state.getItemValueDouble("LastFullRunMillis");
 
+            // Keine Requests, kompletter Lauf noch nicht faellig: nichts zu tun
             if(now - lastRequest < interval || now - lastFullRun < interval) {
-                long waitMillis = Math.max(interval - (now - lastRequest), interval - (now - lastFullRun));
-                System.out.println("ApiCacheAgent: Keine offenen Requests, kompletter Lauf erst in "
-                    + (waitMillis / 1000) + " s faellig - nichts zu tun.");
                 state.recycle();
                 return;
             }
@@ -222,8 +237,44 @@ public class ApiCacheAgent extends AgentBase {
             state.recycle();
 
         } catch (Exception e) {
+            errorCount++;
             e.printStackTrace();
+        } finally {
+            logSummary(runStarted);
         }
+    }
+
+    /**
+     * Eine Zeile mit allem, was im Lauf passiert ist, z.B.
+     * "ApiCacheAgent: Kompletter Lauf: 3 gespeichert, 27 unveraendert, 12 s".
+     * Ohne Ergebnis (Leerlauf, anderer Server) keine Ausgabe.
+     */
+    private void logSummary(long started) {
+        if(runMode == null && errorCount == 0 && deletedCount == 0) {
+            return;
+        }
+
+        List<String> parts = new ArrayList<String>();
+        if(requestCount > 0) {
+            parts.add(requestCount + " Request(s)");
+        }
+        if(savedCount > 0) {
+            parts.add(savedCount + " gespeichert");
+        }
+        if(unchangedCount > 0) {
+            parts.add(unchangedCount + " unveraendert");
+        }
+        if(deletedCount > 0) {
+            parts.add(deletedCount + " erledigte Request(s) geloescht");
+        }
+        if(errorCount > 0) {
+            parts.add(errorCount + " Fehler");
+        }
+        parts.add(((System.currentTimeMillis() - started) / 1000) + " s");
+
+        System.out.println("ApiCacheAgent: " + (runMode != null ? runMode : "Aufraeumen") + ": "
+            + String.join(", ", parts)
+            + (notes.isEmpty() ? "" : ". Hinweise: " + String.join("; ", notes)));
     }
 
     /**
@@ -239,7 +290,7 @@ public class ApiCacheAgent extends AgentBase {
         View queueView = db.getView(QUEUE_VIEW);
 
         if(queueView == null) {
-            System.out.println("ApiCacheAgent: View '" + QUEUE_VIEW + "' nicht gefunden, Queue uebersprungen.");
+            notes.add("View '" + QUEUE_VIEW + "' nicht gefunden, Queue uebersprungen");
             return false;
         }
 
@@ -286,8 +337,8 @@ public class ApiCacheAgent extends AgentBase {
             req.recycle();
         }
 
-        System.out.println("ApiCacheAgent: " + requestUnids.size() + " Request(s) verarbeitet, "
-            + results.size() + " Endpoint(s) gebaut.");
+        runMode = "Queue";
+        requestCount += requestUnids.size();
 
         return true;
     }
@@ -303,7 +354,7 @@ public class ApiCacheAgent extends AgentBase {
             View doneView = db.getView(DONE_REQUESTS_VIEW);
 
             if(doneView == null) {
-                System.out.println("ApiCacheAgent: View '" + DONE_REQUESTS_VIEW + "' nicht gefunden, Aufraeumen uebersprungen.");
+                notes.add("View '" + DONE_REQUESTS_VIEW + "' nicht gefunden, Aufraeumen uebersprungen");
                 return;
             }
 
@@ -333,11 +384,10 @@ public class ApiCacheAgent extends AgentBase {
                 expired.remove(true);
             }
 
-            if(!expiredUnids.isEmpty()) {
-                System.out.println("ApiCacheAgent: " + expiredUnids.size() + " erledigte Request(s) geloescht.");
-            }
+            deletedCount += expiredUnids.size();
 
         } catch(Exception e) {
+            errorCount++;
             System.out.println("ApiCacheAgent: Fehler beim Aufraeumen der Requests: " + e);
             e.printStackTrace();
         }
@@ -380,6 +430,7 @@ public class ApiCacheAgent extends AgentBase {
             return "";
 
         } catch(Exception e) {
+            errorCount++;
             System.out.println("ApiCacheAgent: Fehler beim Bauen fuer ConfigUNID '" + configUnid + "': " + e);
             e.printStackTrace();
             return e.toString();
@@ -399,7 +450,7 @@ public class ApiCacheAgent extends AgentBase {
         int built = 0;
         Vector<String> errors = new Vector<String>();
 
-        System.out.println("ApiCacheAgent: Kompletter Lauf gestartet.");
+        runMode = "Kompletter Lauf";
 
         View configView = db.getView(CONFIG_VIEW);
         configView.setAutoUpdate(false);
@@ -429,6 +480,7 @@ public class ApiCacheAgent extends AgentBase {
                         buildAndStore(session, db, endpoint, configDoc);
                         built++;
                     } catch(Exception e) {
+                        errorCount++;
                         System.out.println("ApiCacheAgent: Fehler bei Endpoint '" + endpoint + "': " + e);
                         e.printStackTrace();
                         errors.add(endpoint + ": " + e);
@@ -449,8 +501,6 @@ public class ApiCacheAgent extends AgentBase {
 
         state.replaceItemValue("FullRunErrors", errors.isEmpty() ? "" : errors);
         setRunStatus(state, "fertig: " + summary);
-
-        System.out.println("ApiCacheAgent: Kompletter Lauf abgeschlossen: " + summary);
     }
 
     private void setRunStatus(Document state, String status) {
@@ -458,6 +508,7 @@ public class ApiCacheAgent extends AgentBase {
             state.replaceItemValue("FullRunStatus", status);
             state.save(true, false);
         } catch(Exception e) {
+            errorCount++;
             System.out.println("ApiCacheAgent: Status konnte nicht gespeichert werden: " + e);
         }
     }
@@ -488,8 +539,6 @@ public class ApiCacheAgent extends AgentBase {
 
         configDoc.recycle();
 
-        long started = System.currentTimeMillis();
-
         String json = getData(session, config);
         String etag = hashETag(json);
 
@@ -503,8 +552,7 @@ public class ApiCacheAgent extends AgentBase {
                 && etag.equals(cacheDoc.getItemValueString("ETag"))
                 && CACHE_FORMAT.equals(cacheDoc.getItemValueString("CacheFormat"))) {
             cacheDoc.recycle();
-            System.out.println("ApiCacheAgent: Endpoint '" + endpoint + "' unveraendert, nicht gespeichert ("
-                + (System.currentTimeMillis() - started) + " ms).");
+            unchangedCount++;
             return;
         }
 
@@ -531,8 +579,7 @@ public class ApiCacheAgent extends AgentBase {
         }
         cacheDoc.recycle();
 
-        System.out.println("ApiCacheAgent: Endpoint '" + endpoint + "' gebaut in "
-            + (System.currentTimeMillis() - started) + " ms (" + json.length() + " Zeichen).");
+        savedCount++;
     }
 
     /**
