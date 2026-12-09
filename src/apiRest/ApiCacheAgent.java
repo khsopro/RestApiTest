@@ -519,7 +519,16 @@ public class ApiCacheAgent extends AgentBase {
         cacheDoc.replaceItemValue("ETag", etag);
         cacheDoc.replaceItemValue("CacheFormat", CACHE_FORMAT);
         cacheDoc.replaceItemValue("LastBuilt", session.createDateTime(new Date()));
-        cacheDoc.save(true, false);
+
+        try {
+            cacheDoc.save(true, false);
+        } catch(NotesException e) {
+            System.out.println("ApiCacheAgent: Speichern fehlgeschlagen fuer Endpoint '" + endpoint
+                + "' (JSON " + json.length() + " Zeichen).");
+            logItemSizes(endpoint, cacheDoc);
+            cacheDoc.recycle();
+            throw e;
+        }
         cacheDoc.recycle();
 
         System.out.println("ApiCacheAgent: Endpoint '" + endpoint + "' gebaut in "
@@ -588,6 +597,40 @@ public class ApiCacheAgent extends AgentBase {
         doc.closeMIMEEntities(true, "Json");
 
         stream.close();
+
+        // Passt der Inhalt am Stueck in ein Item, kann Domino es als
+        // Summary-Feld anlegen - dann greift beim Speichern die 32K-Grenze
+        // ("Field is too large (32K)"). Das JSON muss nie in einer Ansicht
+        // erscheinen, also ausdruecklich kein Summary-Feld.
+        for(Object o : doc.getItems()) {
+            Item item = (Item) o;
+            if("Json".equalsIgnoreCase(item.getName()) && item.isSummary()) {
+                item.setSummary(false);
+            }
+        }
+    }
+
+    /**
+     * Gibt bei einem fehlgeschlagenen Speichern die groessten Felder des
+     * Dokuments aus (Name, Laenge, Summary), damit sichtbar wird, welches
+     * Feld z.B. an die 32K-Grenze stoesst.
+     */
+    private void logItemSizes(String endpoint, Document doc) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for(Object o : doc.getItems()) {
+                Item item = (Item) o;
+                if(item.getValueLength() > 1000) {
+                    sb.append(' ').append(item.getName())
+                      .append('=').append(item.getValueLength())
+                      .append(item.isSummary() ? " (Summary)" : "");
+                }
+            }
+            System.out.println("ApiCacheAgent: Felder ueber 1000 Bytes in Cache-Dokument '" + endpoint + "':"
+                + (sb.length() > 0 ? sb.toString() : " keine"));
+        } catch(Exception e) {
+            System.out.println("ApiCacheAgent: Feldgroessen nicht ermittelbar: " + e);
+        }
     }
 
     /**
